@@ -39,36 +39,100 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK Platform 37.0 & Build Tools
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platform-tools" || true
 
-          if ! sdkmanager --install "${ANDROID_COMPILE_PLATFORM}"; then
-            echo "::warning::Exact package ${ANDROID_COMPILE_PLATFORM} failed; trying fallback lookup for android-37..."
-            FALLBACK_PKG="$(sdkmanager --list 2>/dev/null | awk '{print $1}' | grep -E '^platforms;android-37(\.0)?$' | head -n1 || true)"
-            if [[ -n "${FALLBACK_PKG}" ]]; then
-              sdkmanager --install "${FALLBACK_PKG}"
-            else
-              echo "::error::Could not locate Android SDK Platform 37 package via sdkmanager."
-              exit 1
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "${SDK_ROOT}" && -d "/opt/android/sdk" ]]; then
+            SDK_ROOT="/opt/android/sdk"
+          fi
+          if [[ ! -d "${SDK_ROOT}" ]]; then
+            echo "::error::Android SDK directory not found (checked ANDROID_SDK_ROOT, ANDROID_HOME, /usr/local/lib/android/sdk, /opt/android/sdk)."
+            exit 1
+          fi
+
+          echo "Using ANDROID_SDK_ROOT=${SDK_ROOT}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+          echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
+
+          SDKMANAGER=""
+          if [[ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND_SM="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1 || true)"
+            if [[ -n "${FOUND_SM}" && -x "${FOUND_SM}" ]]; then
+              SDKMANAGER="${FOUND_SM}"
+            elif command -v sdkmanager >/dev/null 2>&1; then
+              SDKMANAGER="$(command -v sdkmanager)"
             fi
           fi
 
-          if ! sdkmanager --install "${ANDROID_BUILD_TOOLS}"; then
-            echo "::warning::Exact package ${ANDROID_BUILD_TOOLS} failed; trying fallback lookup for build-tools 37/36..."
-            FALLBACK_BT="$(sdkmanager --list 2>/dev/null | awk '{print $1}' | grep -E '^build-tools;3[67]\.' | sort -V | tail -n1 || true)"
-            if [[ -n "${FALLBACK_BT}" ]]; then
-              sdkmanager --install "${FALLBACK_BT}"
-            else
-              echo "::error::Could not locate compatible Android Build Tools (36.x/37.x)."
-              exit 1
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "::error::Could not locate sdkmanager under ${SDK_ROOT}/cmdline-tools or PATH."
+            ls -la "${SDK_ROOT}" || true
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          echo "sdkmanager version: $("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --version 2>/dev/null || echo unknown)"
+
+          # Accept SDK licenses without tripping pipefail on SIGPIPE from `yes`
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+
+          # Ensure platform-tools is available
+          if [[ ! -d "${SDK_ROOT}/platform-tools" ]]; then
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "platform-tools"
+          fi
+
+          # Install exact compileSdk platform (37.0) with fallback lookup
+          if [[ ! -d "${SDK_ROOT}/platforms/android-37.0" && ! -d "${SDK_ROOT}/platforms/android-37" ]]; then
+            if ! "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${ANDROID_COMPILE_PLATFORM}"; then
+              echo "::warning::${ANDROID_COMPILE_PLATFORM} install failed; checking preview channel and sdkmanager --list..."
+              set +o pipefail
+              LIST_OUT="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --list --channel=1 2>/dev/null || true)"
+              FALLBACK_PKG="$(printf '%s\n' "${LIST_OUT}" | awk '{print $1}' | grep -E '^platforms;android-37(\.0)?$' | sort -V | head -n1 || true)"
+              set -o pipefail
+              if [[ -n "${FALLBACK_PKG}" ]]; then
+                echo "Installing fallback platform package: ${FALLBACK_PKG}"
+                "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=1 --install "${FALLBACK_PKG}"
+              else
+                echo "::error::Could not locate Android SDK Platform 37/37.0 via sdkmanager."
+                exit 1
+              fi
             fi
           fi
+
+          # Symlink android-37 -> android-37.0 if only android-37.0 exists (guards target lookup)
+          if [[ -d "${SDK_ROOT}/platforms/android-37.0" && ! -e "${SDK_ROOT}/platforms/android-37" ]]; then
+            ln -s android-37.0 "${SDK_ROOT}/platforms/android-37"
+          fi
+
+          # Install Build Tools 37.0.0 with fallback lookup (37.x -> 36.x)
+          if [[ ! -d "${SDK_ROOT}/build-tools/37.0.0" ]]; then
+            if ! "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${ANDROID_BUILD_TOOLS}"; then
+              echo "::warning::${ANDROID_BUILD_TOOLS} install failed; checking available 37.x/36.x build-tools..."
+              set +o pipefail
+              BT_LIST="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --list --channel=1 2>/dev/null || true)"
+              FALLBACK_BT="$(printf '%s\n' "${BT_LIST}" | awk '{print $1}' | grep -E '^build-tools;3[67]\.' | sort -V | tail -n1 || true)"
+              set -o pipefail
+              if [[ -n "${FALLBACK_BT}" ]]; then
+                echo "Installing fallback build-tools package: ${FALLBACK_BT}"
+                "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=1 --install "${FALLBACK_BT}"
+              else
+                echo "::error::Could not locate compatible Android Build Tools (36.x/37.x)."
+                exit 1
+              fi
+            fi
+          fi
+
+          echo "Installed SDK platforms:"
+          ls -1 "${SDK_ROOT}/platforms"
+          echo "Installed SDK build-tools:"
+          ls -1 "${SDK_ROOT}/build-tools"
 
       - name: Set up Gradle & Cache Dependencies
         uses: gradle/actions/setup-gradle@v4
