@@ -327,15 +327,28 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    configWarning: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (_: Exception) {
+            null
+        }
+    }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val displayError = errorMessage ?: configWarning ?: if (credentialManager == null) {
+        "Google Sign-In services are unavailable on this device."
+    } else {
+        null
+    }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(credentialManager, configWarning) {
+        if (credentialManager == null || configWarning != null) return@LaunchedEffect
         withFrameNanos {}
         delay(350L)
         attemptAutoSignIn(
@@ -398,7 +411,7 @@ fun AuthScreen(
             Spacer(Modifier.height(24.dp))
 
             AnimatedVisibility(
-                visible = errorMessage != null,
+                visible = displayError != null,
                 enter = fadeIn() + slideInVertically()
             ) {
                 Surface(
@@ -408,7 +421,7 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
                 ) {
                     Text(
-                        text = errorMessage.orEmpty(),
+                        text = displayError.orEmpty(),
                         color = ErrorRose,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp),
@@ -419,11 +432,15 @@ fun AuthScreen(
 
             Button(
                 onClick = {
+                    val manager = credentialManager ?: run {
+                        errorMessage = "Google Sign-In services are unavailable on this device."
+                        return@Button
+                    }
                     errorMessage = null
                     isLoading = true
                     onGoogleSignInClicked(
                         context = context,
-                        credentialManager = credentialManager,
+                        credentialManager = manager,
                         onAuthSuccess = {
                             isLoading = false
                             onAuthSuccess()

@@ -167,7 +167,11 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                try {
+                    Firebase.auth.signOut()
+                } catch (e: Exception) {
+                    Log.w("Auth", "FirebaseAuth unavailable during sign-out: ${e.message}")
+                }
                 onSignOutComplete()
             }
         }

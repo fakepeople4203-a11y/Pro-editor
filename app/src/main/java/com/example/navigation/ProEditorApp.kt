@@ -1,5 +1,6 @@
 package com.example.navigation
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,6 +88,7 @@ import com.example.viewmodel.CloudStudioViewModel
 import com.example.viewmodel.CloudUiState
 import com.example.viewmodel.EditorViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -135,10 +137,29 @@ fun ProEditorAppRoot() {
 
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
+    var firebaseConfigWarning by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         withFrameNanos {}
-        val auth = Firebase.auth
+        val auth = try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                firebaseConfigWarning =
+                    "Firebase is not configured for this build. Add a valid google-services.json and rebuild to enable Google Sign-In and cloud sync."
+                Log.w("ProEditorApp", "FirebaseApp is not initialized; skipping AuthStateListener.")
+                return@LaunchedEffect
+            }
+            Firebase.auth
+        } catch (e: Exception) {
+            firebaseConfigWarning =
+                "Firebase could not initialize in this build. Please verify google-services.json configuration."
+            Log.e("ProEditorApp", "Failed to initialize FirebaseAuth", e)
+            return@LaunchedEffect
+        }
+
+        firebaseConfigWarning = null
         currentUser = auth.currentUser
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             currentUser = firebaseAuth.currentUser
@@ -151,18 +172,26 @@ fun ProEditorAppRoot() {
         }
     }
 
+    val activeUser = currentUser
     when {
         showSplash -> SplashScreen(onFinished = { showSplash = false })
         !onboardingDone -> OnboardingScreen(
             onComplete = { scope.launch { prefs.setOnboardingCompleted(true) } }
         )
-        currentUser == null -> AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        activeUser == null -> AuthScreen(
+            configWarning = firebaseConfigWarning,
+            onAuthSuccess = {
+                currentUser = try {
+                    if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth.currentUser else null
+                } catch (e: Exception) {
+                    Log.e("ProEditorApp", "Failed to read authenticated Firebase user", e)
+                    null
+                }
+            }
         )
         else -> {
-            val user = currentUser!!
-            key(user.uid) {
-                AuthenticatedStudioShell(user = user, prefs = prefs)
+            key(activeUser.uid) {
+                AuthenticatedStudioShell(user = activeUser, prefs = prefs)
             }
         }
     }
