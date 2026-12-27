@@ -1,0 +1,6 @@
+{
+  "name": "Pro Editor",
+  "description": "Professional mobile video and photo editing studio by Yaseen Edits with multi-layer timeline, color grading, audio studio, AI tools, real Media3 export, templates, and creator community.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

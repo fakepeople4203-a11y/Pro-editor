@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Creator account profile without PII fields, scoped to owner and admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Public creator name." },
+        "handle": { "type": "string", "description": "Unique creator handle." },
+        "bio": { "type": "string", "description": "Short creator biography." },
+        "avatarUrl": { "type": "string", "description": "Optional avatar image URL." },
+        "membershipTier": { "type": "string", "enum": ["FREE", "PREMIUM"], "description": "Subscription tier." },
+        "aiCredits": { "type": "integer", "description": "Remaining AI generation credits." },
+        "followersCount": { "type": "integer", "description": "Follower count." },
+        "followingCount": { "type": "integer", "description": "Following count." },
+        "postsCount": { "type": "integer", "description": "Published post count." },
+        "watermarkEnabled": { "type": "boolean", "description": "Include Yaseen Edits creator watermark on exports." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "handle", "membershipTier", "aiCredits", "watermarkEnabled", "createdAt", "updatedAt"]
+    },
+    "EditorProject": {
+      "title": "EditorProject",
+      "description": "Auto-saved video or photo editing project owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "projectType": { "type": "string", "enum": ["VIDEO", "PHOTO"] },
+        "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1", "4:5", "3:4"] },
+        "durationMs": { "type": "integer" },
+        "clipCount": { "type": "integer" },
+        "mediaUri": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "adjustmentsSummary": { "type": "string" },
+        "watermarkEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "projectType", "aspectRatio", "durationMs", "clipCount", "watermarkEnabled", "createdAt", "updatedAt"]
+    },
+    "ColorPreset": {
+      "title": "ColorPreset",
+      "description": "User-created custom color grading preset.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "brightness": { "type": "number" },
+        "contrast": { "type": "number" },
+        "saturation": { "type": "number" },
+        "exposure": { "type": "number" },
+        "temperature": { "type": "number" },
+        "tint": { "type": "number" },
+        "vignette": { "type": "number" },
+        "sharpen": { "type": "number" },
+        "fade": { "type": "number" },
+        "grain": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "brightness", "contrast", "saturation", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Public showcase edit published to the Pro Editor creator community.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["VIDEO", "PHOTO"] },
+        "aspectRatio": { "type": "string" },
+        "filterUsed": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "title", "mediaType", "visibility", "likesCount", "commentsCount", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a public community post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "body": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "body", "visibility", "createdAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private creator-to-creator message guarded by memberUids.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "recipientId", "memberUids", "body", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "User report submitted for administrator moderation review.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["POST", "USER", "COMMENT"] },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetId", "targetType", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Per-user activity notification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "seen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "category", "seen", "createdAt"]
+    },
+    "StudioConfig": {
+      "title": "StudioConfig",
+      "description": "Admin-managed app announcements and featured presets configuration.",
+      "type": "object",
+      "properties": {
+        "announcement": { "type": "string" },
+        "featuredTemplateTitle": { "type": "string" },
+        "creatorWatermarkText": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcement", "creatorWatermarkText", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner and admin scoped creator profile documents."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/EditorProject" },
+      "description": "Auto-saved video and photo editing projects."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/ColorPreset" },
+      "description": "Custom color grading presets."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Per-user notifications."
+    },
+    "/communityPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Publicly visible creator showcase edits."
+    },
+    "/communityPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments attached to public community posts."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private direct messages scoped to memberUids."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Moderation reports visible to reporter and admins."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/StudioConfig" },
+      "description": "Studio configuration managed by admins."
+    }
+  }
+}
