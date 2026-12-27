@@ -9,7 +9,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -40,6 +39,24 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun resolveWebClientId(context: Context): String? {
+    return try {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) {
+            null
+        } else {
+            context.getString(resId).trim().takeIf { it.isNotEmpty() }
+        }
+    } catch (e: Exception) {
+        Log.w("Auth", "Unable to resolve default_web_client_id resource: ${e.message}")
+        null
+    }
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -47,18 +64,23 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
-        return
-    }
     val activity = context.findActivity() ?: run {
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
         onUnauthenticated()
+        return
+    }
+    val alreadySignedIn = try {
+        Firebase.auth.currentUser != null
+    } catch (e: Exception) {
+        Log.w("Auth", "FirebaseAuth unavailable during auto sign-in: ${e.message}")
+        onUnauthenticated()
+        return
+    }
+    if (alreadySignedIn) {
+        onAuthSuccess()
         return
     }
     val googleIdOption = GetGoogleIdOption.Builder()
@@ -100,10 +122,10 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
+    val clientId = resolveWebClientId(context) ?: run {
+        onAuthError(
+            "Google Sign-In is not configured for this build. Add a valid Firebase google-services.json with a Web OAuth client and rebuild."
+        )
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
