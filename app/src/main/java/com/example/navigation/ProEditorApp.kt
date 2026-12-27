@@ -49,6 +49,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -56,13 +59,25 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.StudioPreferences
+import com.example.core.friendlyFirestoreMessage
 import com.example.core.isUserAdmin
+import com.example.core.onGoogleSignInClicked
 import com.example.core.signOutUser
+import com.example.data.LocalProjectRecord
+import com.example.data.LocalProjectStore
 import com.example.data.ProEditorRepository
+import com.example.data.migrateLocalProjectsToCloud
+import com.example.model.AppNotification
+import com.example.model.ColorPreset
+import com.example.model.CommunityPost
+import com.example.model.DirectMessage
+import com.example.model.EditorProject
+import com.example.model.ModerationReport
+import com.example.model.StudioConfig
+import com.example.model.UserProfile
 import com.example.ui.screens.AboutDeveloperScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AiToolsCenterScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatAndNotificationsScreen
 import com.example.ui.screens.CreatorCommunityScreen
 import com.example.ui.screens.EffectsAndFiltersStoreScreen
@@ -92,7 +107,9 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 object ProRoutes {
@@ -139,6 +156,8 @@ fun ProEditorAppRoot() {
     var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
     var firebaseConfigWarning by remember { mutableStateOf<String?>(null) }
 
+    // Safe Firebase session listener: never crashes when google-services.json is absent,
+    // and never triggers login popups or mandatory sign-in gates in Guest Mode.
     LaunchedEffect(Unit) {
         withFrameNanos {}
         val auth = try {
@@ -147,15 +166,15 @@ fun ProEditorAppRoot() {
             }
             if (FirebaseApp.getApps(context).isEmpty()) {
                 firebaseConfigWarning =
-                    "Firebase is not configured for this build. Add a valid google-services.json and rebuild to enable Google Sign-In and cloud sync."
-                Log.w("ProEditorApp", "FirebaseApp is not initialized; skipping AuthStateListener.")
+                    "Firebase is not configured for this build. Add a valid google-services.json and rebuild to enable optional Google Sign-In and cloud sync."
+                Log.w("ProEditorApp", "FirebaseApp is not initialized; continuing in Guest Mode.")
                 return@LaunchedEffect
             }
             Firebase.auth
         } catch (e: Exception) {
             firebaseConfigWarning =
-                "Firebase could not initialize in this build. Please verify google-services.json configuration."
-            Log.e("ProEditorApp", "Failed to initialize FirebaseAuth", e)
+                "Firebase could not initialize in this build. Continuing in Guest Mode."
+            Log.e("ProEditorApp", "Failed to initialize FirebaseAuth; continuing in Guest Mode.", e)
             return@LaunchedEffect
         }
 
@@ -172,91 +191,304 @@ fun ProEditorAppRoot() {
         }
     }
 
-    val activeUser = currentUser
     when {
         showSplash -> SplashScreen(onFinished = { showSplash = false })
         !onboardingDone -> OnboardingScreen(
             onComplete = { scope.launch { prefs.setOnboardingCompleted(true) } }
         )
-        activeUser == null -> AuthScreen(
-            configWarning = firebaseConfigWarning,
-            onAuthSuccess = {
-                currentUser = try {
-                    if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth.currentUser else null
-                } catch (e: Exception) {
-                    Log.e("ProEditorApp", "Failed to read authenticated Firebase user", e)
-                    null
-                }
-            }
-        )
         else -> {
-            key(activeUser.uid) {
-                AuthenticatedStudioShell(user = activeUser, prefs = prefs)
-            }
+            ProEditorStudioShell(
+                currentUser = currentUser,
+                firebaseConfigWarning = firebaseConfigWarning,
+                prefs = prefs,
+                onUserSignedIn = { user -> currentUser = user },
+                onUserSignedOut = { currentUser = null }
+            )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedStudioShell(
-    user: FirebaseUser,
-    prefs: StudioPreferences
+private fun ProEditorStudioShell(
+    currentUser: FirebaseUser?,
+    firebaseConfigWarning: String?,
+    prefs: StudioPreferences,
+    onUserSignedIn: (FirebaseUser) -> Unit,
+    onUserSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val repository = remember(context) { ProEditorRepository(context) }
-    val adminAccess = remember(user) { isUserAdmin(user) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (e: Exception) {
+            Log.w("ProEditorApp", "CredentialManager unavailable on this device/environment: ${e.message}")
+            null
+        }
+    }
 
-    val cloudVm: CloudStudioViewModel = viewModel(
-        key = user.uid,
-        factory = CloudStudioViewModel.factory(
-            repository = repository,
-            uid = user.uid,
-            displayName = user.displayName.orEmpty(),
-            email = user.email.orEmpty(),
-            adminAccess = adminAccess
-        )
-    )
-    val editorVm: EditorViewModel = viewModel(key = "editor_${user.uid}")
-    val aiVm: AiToolsViewModel = viewModel(key = "ai_${user.uid}")
+    val localProjectStore = remember(context) { LocalProjectStore(context) }
+
+    // Single persistent Editor & AI ViewModels keep active work intact across optional sign-in/out.
+    val editorVm: EditorViewModel = viewModel(key = "studio_editor_vm")
+    val aiVm: AiToolsViewModel = viewModel(key = "studio_ai_vm")
+
+    val isGuestMode = currentUser == null
+    val adminAccess = remember(currentUser) { isUserAdmin(currentUser) }
+
+    // Cloud repository & ViewModel are only instantiated when signed in (zero Firestore traffic in Guest Mode).
+    val cloudContext: Pair<ProEditorRepository, CloudStudioViewModel>? = if (currentUser != null) {
+        key(currentUser.uid) {
+            val repo = remember(context, currentUser.uid) { ProEditorRepository(context) }
+            val vm: CloudStudioViewModel = viewModel(
+                key = "cloud_${currentUser.uid}",
+                factory = CloudStudioViewModel.factory(
+                    repository = repo,
+                    uid = currentUser.uid,
+                    displayName = currentUser.displayName.orEmpty(),
+                    email = currentUser.email.orEmpty(),
+                    adminAccess = adminAccess
+                )
+            )
+            repo to vm
+        }
+    } else {
+        null
+    }
+    val repository = cloudContext?.first
+    val cloudVm = cloudContext?.second
 
     val editorState by editorVm.state.collectAsStateWithLifecycle()
-    val profileState by cloudVm.profileState.collectAsStateWithLifecycle()
-    val projectsState by cloudVm.projectsState.collectAsStateWithLifecycle()
-    val presetsState by cloudVm.presetsState.collectAsStateWithLifecycle()
-    val postsState by cloudVm.communityPostsState.collectAsStateWithLifecycle()
-    val messagesState by cloudVm.messagesState.collectAsStateWithLifecycle()
-    val notificationsState by cloudVm.notificationsState.collectAsStateWithLifecycle()
-    val studioConfigState by cloudVm.studioConfigState.collectAsStateWithLifecycle()
-    val adminReportsState by cloudVm.adminReportsState.collectAsStateWithLifecycle()
-    val adminUsersState by cloudVm.adminUsersState.collectAsStateWithLifecycle()
+    val localProjects by localProjectStore.projects.collectAsStateWithLifecycle(initialValue = emptyList())
+    val localPresets by localProjectStore.presets.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val emptyProfileFlow = remember { MutableStateFlow<CloudUiState<UserProfile?>>(CloudUiState.Success(null)) }
+    val emptyProjectsFlow = remember { MutableStateFlow<CloudUiState<List<EditorProject>>>(CloudUiState.Success(emptyList())) }
+    val emptyPresetsFlow = remember { MutableStateFlow<CloudUiState<List<ColorPreset>>>(CloudUiState.Success(emptyList())) }
+    val emptyPostsFlow = remember { MutableStateFlow<CloudUiState<List<CommunityPost>>>(CloudUiState.Success(emptyList())) }
+    val emptyMessagesFlow = remember { MutableStateFlow<CloudUiState<List<DirectMessage>>>(CloudUiState.Success(emptyList())) }
+    val emptyNotificationsFlow = remember { MutableStateFlow<CloudUiState<List<AppNotification>>>(CloudUiState.Success(emptyList())) }
+    val emptyConfigFlow = remember { MutableStateFlow<CloudUiState<StudioConfig?>>(CloudUiState.Success(null)) }
+    val emptyReportsFlow = remember { MutableStateFlow<CloudUiState<List<ModerationReport>>>(CloudUiState.Success(emptyList())) }
+    val emptyUsersFlow = remember { MutableStateFlow<CloudUiState<List<UserProfile>>>(CloudUiState.Success(emptyList())) }
+    val emptyToastFlow = remember { MutableStateFlow<String?>(null) }
+
+    val profileState by (cloudVm?.profileState ?: emptyProfileFlow).collectAsStateWithLifecycle()
+    val projectsState by (cloudVm?.projectsState ?: emptyProjectsFlow).collectAsStateWithLifecycle()
+    val presetsState by (cloudVm?.presetsState ?: emptyPresetsFlow).collectAsStateWithLifecycle()
+    val postsState by (cloudVm?.communityPostsState ?: emptyPostsFlow).collectAsStateWithLifecycle()
+    val messagesState by (cloudVm?.messagesState ?: emptyMessagesFlow).collectAsStateWithLifecycle()
+    val notificationsState by (cloudVm?.notificationsState ?: emptyNotificationsFlow).collectAsStateWithLifecycle()
+    val studioConfigState by (cloudVm?.studioConfigState ?: emptyConfigFlow).collectAsStateWithLifecycle()
+    val adminReportsState by (cloudVm?.adminReportsState ?: emptyReportsFlow).collectAsStateWithLifecycle()
+    val adminUsersState by (cloudVm?.adminUsersState ?: emptyUsersFlow).collectAsStateWithLifecycle()
+    val cloudToast by (cloudVm?.toastMessage ?: emptyToastFlow).collectAsStateWithLifecycle()
 
     val aiTextState by aiVm.textState.collectAsStateWithLifecycle()
     val aiGradeState by aiVm.gradeState.collectAsStateWithLifecycle()
     val aiImageState by aiVm.imageState.collectAsStateWithLifecycle()
 
-    val cloudToast by cloudVm.toastMessage.collectAsStateWithLifecycle()
     val watermarkPref by prefs.watermarkEnabled.collectAsStateWithLifecycle(initialValue = true)
     val autoSavePref by prefs.autoSaveEnabled.collectAsStateWithLifecycle(initialValue = true)
 
+    var authLoading by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var activeAuthJob by remember { mutableStateOf<Job?>(null) }
+
     val profile = (profileState as? CloudUiState.Success)?.data
     val studioConfig = (studioConfigState as? CloudUiState.Success)?.data
-    val customPresets = (presetsState as? CloudUiState.Success)?.data.orEmpty()
-    val unreadCount = (notificationsState as? CloudUiState.Success)?.data?.count { !it.seen } ?: 0
-    val projectCount = (projectsState as? CloudUiState.Success)?.data?.size ?: 0
+    val cloudProjects = (projectsState as? CloudUiState.Success)?.data.orEmpty()
+    val cloudPresets = (presetsState as? CloudUiState.Success)?.data.orEmpty()
+    val mergedPresets = remember(localPresets, cloudPresets) {
+        val seen = mutableSetOf<String>()
+        (localPresets + cloudPresets).filter { preset ->
+            val key = preset.name.trim().lowercase()
+            seen.add(key)
+        }
+    }
+    val unreadCount = if (isGuestMode) 0 else (notificationsState as? CloudUiState.Success)?.data?.count { !it.seen } ?: 0
+    val syncedCloudIds = remember(localProjects) { localProjects.mapNotNull { it.cloudProjectId }.toSet() }
+    val totalProjectCount = remember(localProjects, cloudProjects, syncedCloudIds, isGuestMode) {
+        if (isGuestMode) {
+            localProjects.size
+        } else {
+            localProjects.size + cloudProjects.count { it.id !in syncedCloudIds }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { activeAuthJob?.cancel() }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        authError = null
+        authLoading = false
+    }
 
     LaunchedEffect(watermarkPref) {
         editorVm.updateExportSettings(editorState.exportSettings.copy(includeCreatorWatermark = watermarkPref), context)
     }
 
     LaunchedEffect(cloudToast) {
-        cloudToast?.let {
-            snackbarHostState.showSnackbar(it)
+        val msg = cloudToast
+        if (msg != null && cloudVm != null) {
+            snackbarHostState.showSnackbar(msg)
             cloudVm.clearToast()
+        }
+    }
+
+    // Track migration attempts in this session so failed offline items don't loop endlessly.
+    val attemptedMigrations = remember { mutableSetOf<String>() }
+    LaunchedEffect(currentUser?.uid, repository, projectsState) {
+        val uid = currentUser?.uid ?: return@LaunchedEffect
+        val repo = repository ?: return@LaunchedEffect
+        val cloudState = projectsState as? CloudUiState.Success ?: return@LaunchedEffect
+        val pending = localProjectStore.getPendingMigrationProjects(uid)
+            .filter { "$uid|${it.id}" !in attemptedMigrations }
+        if (pending.isEmpty()) return@LaunchedEffect
+
+        pending.forEach { attemptedMigrations.add("$uid|${it.id}") }
+        val summary = migrateLocalProjectsToCloud(
+            uid = uid,
+            store = localProjectStore,
+            existingCloudProjects = cloudState.data,
+            saveCloudProject = { local ->
+                repo.saveProject(
+                    existingId = null,
+                    title = local.title,
+                    projectType = local.projectType,
+                    aspectRatio = local.aspectRatio,
+                    durationMs = local.durationMs,
+                    clipCount = local.clipCount,
+                    mediaUri = local.mediaUri,
+                    accentHex = local.accentHex,
+                    adjustmentsSummary = local.adjustmentsSummary,
+                    watermarkEnabled = local.watermarkEnabled
+                )
+            }
+        )
+        val message = when {
+            summary.migrated > 0 && summary.failed == 0 && summary.skippedDuplicates == 0 ->
+                "Synced ${summary.migrated} local project(s) to your Google account. Local copies kept safe."
+            summary.migrated > 0 || summary.skippedDuplicates > 0 ->
+                "Cloud sync complete: ${summary.migrated} migrated, ${summary.skippedDuplicates} already existed, ${summary.failed} deferred. Local copies kept safe."
+            summary.failed > 0 ->
+                "Could not sync ${summary.failed} local project(s) right now (offline or unavailable). All local copies are safe on device."
+            else -> null
+        }
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val saveCurrentProject: (Boolean) -> Unit = { showToast ->
+        scope.launch {
+            val record = editorVm.buildLocalProjectRecord()
+            val saved = localProjectStore.saveOrUpdate(record)
+            editorVm.assignProjectId(saved.id)
+
+            if (currentUser != null && repository != null) {
+                val cloudRes = repository.saveProject(
+                    existingId = saved.cloudProjectId,
+                    title = saved.title,
+                    projectType = saved.projectType,
+                    aspectRatio = saved.aspectRatio,
+                    durationMs = saved.durationMs,
+                    clipCount = saved.clipCount,
+                    mediaUri = saved.mediaUri,
+                    accentHex = saved.accentHex,
+                    adjustmentsSummary = saved.adjustmentsSummary,
+                    watermarkEnabled = saved.watermarkEnabled
+                )
+                cloudRes.onSuccess { cloudId ->
+                    localProjectStore.markMigrated(saved.id, currentUser.uid, cloudId)
+                    if (showToast) snackbarHostState.showSnackbar("Saved locally & synced to cloud")
+                }.onFailure { err ->
+                    if (showToast) {
+                        val reason = friendlyFirestoreMessage(err, "cloud unavailable")
+                        snackbarHostState.showSnackbar("Saved locally on device ($reason)")
+                    }
+                }
+            } else if (showToast) {
+                snackbarHostState.showSnackbar("Saved locally on device")
+            }
+        }
+    }
+
+    val triggerOptionalGoogleSignIn: () -> Unit = {
+        when {
+            authLoading -> Unit
+            firebaseConfigWarning != null -> {
+                authError = firebaseConfigWarning
+                scope.launch { snackbarHostState.showSnackbar(firebaseConfigWarning) }
+            }
+            credentialManager == null -> {
+                val msg = "Google Credential Manager is unavailable on this device. You can keep editing in Guest Mode."
+                authError = msg
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+            else -> {
+                activeAuthJob?.cancel()
+                authError = null
+                authLoading = true
+                activeAuthJob = onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = { user ->
+                        authLoading = false
+                        authError = null
+                        onUserSignedIn(user)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Signed in as ${user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Creator"}"
+                            )
+                        }
+                    },
+                    onAuthError = { err ->
+                        authLoading = false
+                        authError = err
+                        scope.launch { snackbarHostState.showSnackbar(err) }
+                    },
+                    onAuthCancelled = { reason ->
+                        authLoading = false
+                        if (reason != null) {
+                            authError =
+                                "Google Sign-In cancelled ($reason). If you selected an account, verify your APK's SHA-1 fingerprint is registered in Firebase Console."
+                        }
+                    },
+                    scope = scope
+                )
+                if (activeAuthJob == null) {
+                    authLoading = false
+                }
+            }
+        }
+    }
+
+    val handleSignOut: () -> Unit = {
+        activeAuthJob?.cancel()
+        authLoading = false
+        authError = null
+        attemptedMigrations.clear()
+        val finish: () -> Unit = {
+            onUserSignedOut()
+            scope.launch {
+                snackbarHostState.showSnackbar("Signed out. Guest Mode active — your local projects remain safe on device.")
+            }
+        }
+        if (credentialManager != null) {
+            signOutUser(credentialManager, scope, onSignOutComplete = finish)
+        } else {
+            try {
+                Firebase.auth.signOut()
+            } catch (e: Exception) {
+                Log.w("ProEditorApp", "FirebaseAuth signOut warning: ${e.message}")
+            }
+            finish()
         }
     }
 
@@ -266,18 +498,27 @@ private fun AuthenticatedStudioShell(
         ProRoutes.HOME, ProRoutes.AI_TOOLS, ProRoutes.COMMUNITY, ProRoutes.PROFILE
     )
 
-    val saveCurrentProjectAction = {
-        cloudVm.saveProject(
-            existingId = editorState.projectId,
-            title = editorState.projectTitle,
-            projectType = editorState.projectType,
-            aspectRatio = editorState.aspectRatio.label,
-            durationMs = editorState.totalDurationMs,
-            clipCount = editorState.clips.size.toLong(),
-            mediaUri = editorState.selectedClip?.uri?.toString() ?: editorState.photoUri?.toString().orEmpty(),
-            adjustmentsSummary = editorState.grade.summary(),
-            watermarkEnabled = editorState.exportSettings.includeCreatorWatermark
-        )
+    // Auto-save active local project when user backgrounds the app inside an editor.
+    DisposableEffect(lifecycleOwner, currentRoute, autoSavePref) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (
+                event == Lifecycle.Event.ON_STOP &&
+                autoSavePref &&
+                (currentRoute == ProRoutes.VIDEO_EDITOR || currentRoute == ProRoutes.PHOTO_EDITOR) &&
+                editorVm.hasEditableContent()
+            ) {
+                saveCurrentProject(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val navigateBackFromEditor: () -> Unit = {
+        if (autoSavePref && editorVm.hasEditableContent()) {
+            saveCurrentProject(false)
+        }
+        navController.popBackStack()
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
@@ -366,16 +607,22 @@ private fun AuthenticatedStudioShell(
                     }
                 }
             ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(bottom = if (showTopLevelNav && !isExpanded) innerPadding.calculateBottomPadding() else 0.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = if (showTopLevelNav && !isExpanded) innerPadding.calculateBottomPadding() else 0.dp)
+                ) {
                     NavHost(
                         navController = navController,
                         startDestination = ProRoutes.HOME
                     ) {
                         composable(ProRoutes.HOME) {
                             HomeDashboardScreen(
+                                isGuestMode = isGuestMode,
                                 profile = profile,
                                 studioConfig = studioConfig,
                                 projectsState = projectsState,
+                                localProjects = localProjects,
                                 unreadNotifications = unreadCount,
                                 onOpenVideoStudio = {
                                     editorVm.setProjectMode("VIDEO")
@@ -389,6 +636,12 @@ private fun AuthenticatedStudioShell(
                                 onOpenEffectsStore = { navController.navigate(ProRoutes.EFFECTS_STORE) },
                                 onOpenTemplates = { navController.navigate(ProRoutes.TEMPLATES) },
                                 onOpenProjects = { navController.navigate(ProRoutes.PROJECTS) },
+                                onOpenLocalProject = { record: LocalProjectRecord ->
+                                    editorVm.loadLocalProject(context, record)
+                                    navController.navigate(
+                                        if (record.projectType == "PHOTO") ProRoutes.PHOTO_EDITOR else ProRoutes.VIDEO_EDITOR
+                                    )
+                                },
                                 onOpenNotifications = { navController.navigate(ProRoutes.CHAT) },
                                 onOpenSettings = { navController.navigate(ProRoutes.SETTINGS) },
                                 onOpenPremium = { navController.navigate(ProRoutes.PREMIUM) },
@@ -404,10 +657,24 @@ private fun AuthenticatedStudioShell(
                             VideoEditorScreen(
                                 state = editorState,
                                 editorViewModel = editorVm,
-                                onBack = { navController.popBackStack() },
-                                onSaveProject = saveCurrentProjectAction,
-                                onSaveCustomPreset = { name, grade -> cloudVm.saveColorPreset(name, grade) },
-                                onOpenExport = { navController.navigate(ProRoutes.EXPORT) }
+                                onBack = navigateBackFromEditor,
+                                onSaveProject = { saveCurrentProject(true) },
+                                onSaveCustomPreset = { name, grade ->
+                                    scope.launch {
+                                        localProjectStore.saveCustomPreset(name, grade)
+                                        if (cloudVm != null) {
+                                            cloudVm.saveColorPreset(name, grade)
+                                        } else {
+                                            snackbarHostState.showSnackbar("Saved custom preset \"$name\" locally")
+                                        }
+                                    }
+                                },
+                                onOpenExport = {
+                                    if (autoSavePref && editorVm.hasEditableContent()) {
+                                        saveCurrentProject(false)
+                                    }
+                                    navController.navigate(ProRoutes.EXPORT)
+                                }
                             )
                         }
 
@@ -415,10 +682,24 @@ private fun AuthenticatedStudioShell(
                             PhotoEditorScreen(
                                 state = editorState,
                                 editorViewModel = editorVm,
-                                onBack = { navController.popBackStack() },
-                                onSaveProject = saveCurrentProjectAction,
-                                onSaveCustomPreset = { name, grade -> cloudVm.saveColorPreset(name, grade) },
-                                onOpenExport = { navController.navigate(ProRoutes.EXPORT) },
+                                onBack = navigateBackFromEditor,
+                                onSaveProject = { saveCurrentProject(true) },
+                                onSaveCustomPreset = { name, grade ->
+                                    scope.launch {
+                                        localProjectStore.saveCustomPreset(name, grade)
+                                        if (cloudVm != null) {
+                                            cloudVm.saveColorPreset(name, grade)
+                                        } else {
+                                            snackbarHostState.showSnackbar("Saved custom preset \"$name\" locally")
+                                        }
+                                    }
+                                },
+                                onOpenExport = {
+                                    if (autoSavePref && editorVm.hasEditableContent()) {
+                                        saveCurrentProject(false)
+                                    }
+                                    navController.navigate(ProRoutes.EXPORT)
+                                },
                                 onOpenAiTools = { navController.navigate(ProRoutes.AI_TOOLS) }
                             )
                         }
@@ -430,7 +711,7 @@ private fun AuthenticatedStudioShell(
                                 gradeState = aiGradeState,
                                 imageState = aiImageState,
                                 aiViewModel = aiVm,
-                                onConsumeCredit = { cloudVm.consumeCreditIfAvailable() },
+                                onConsumeCredit = { cloudVm?.consumeCreditIfAvailable() },
                                 onApplySuggestedGrade = { grade ->
                                     editorVm.setGrade(grade, context, recordUndo = true)
                                     navController.navigate(ProRoutes.PHOTO_EDITOR)
@@ -445,7 +726,7 @@ private fun AuthenticatedStudioShell(
 
                         composable(ProRoutes.EFFECTS_STORE) {
                             EffectsAndFiltersStoreScreen(
-                                customPresets = customPresets,
+                                customPresets = mergedPresets,
                                 onBack = { navController.popBackStack() },
                                 onApplyFilter = { filter ->
                                     editorVm.applyFilter(filter, context)
@@ -468,7 +749,9 @@ private fun AuthenticatedStudioShell(
 
                         composable(ProRoutes.PROJECTS) {
                             MyProjectsScreen(
+                                isGuestMode = isGuestMode,
                                 projectsState = projectsState,
+                                localProjects = localProjects,
                                 onBack = { navController.popBackStack() },
                                 onNewVideo = {
                                     editorVm.setProjectMode("VIDEO")
@@ -478,7 +761,43 @@ private fun AuthenticatedStudioShell(
                                     editorVm.setProjectMode("PHOTO")
                                     navController.navigate(ProRoutes.PHOTO_EDITOR)
                                 },
-                                onDeleteProject = { id -> cloudVm.deleteProject(id) }
+                                onOpenLocalProject = { record ->
+                                    editorVm.loadLocalProject(context, record)
+                                    navController.navigate(
+                                        if (record.projectType == "PHOTO") ProRoutes.PHOTO_EDITOR else ProRoutes.VIDEO_EDITOR
+                                    )
+                                },
+                                onRenameLocalProject = { id, newTitle ->
+                                    scope.launch {
+                                        val res = localProjectStore.rename(id, newTitle)
+                                        val msg = res.fold(
+                                            onSuccess = { "Renamed project to \"${it.title}\"" },
+                                            onFailure = { it.message ?: "Could not rename project." }
+                                        )
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onDuplicateLocalProject = { id ->
+                                    scope.launch {
+                                        val res = localProjectStore.duplicate(id)
+                                        val msg = res.fold(
+                                            onSuccess = { "Duplicated \"${it.title}\"" },
+                                            onFailure = { it.message ?: "Could not duplicate project." }
+                                        )
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onDeleteLocalProject = { id ->
+                                    scope.launch {
+                                        val res = localProjectStore.delete(id)
+                                        val msg = res.fold(
+                                            onSuccess = { "Local project deleted" },
+                                            onFailure = { it.message ?: "Could not delete project." }
+                                        )
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                },
+                                onDeleteCloudProject = { id -> cloudVm?.deleteProject(id) }
                             )
                         }
 
@@ -486,43 +805,62 @@ private fun AuthenticatedStudioShell(
                             ExportScreen(
                                 state = editorState,
                                 editorViewModel = editorVm,
-                                onExportSuccessNotify = { msg -> cloudVm.addExportNotification(msg) },
+                                onExportSuccessNotify = { msg ->
+                                    if (cloudVm != null) {
+                                        cloudVm.addExportNotification(msg)
+                                    } else {
+                                        scope.launch { snackbarHostState.showSnackbar("Export Complete: $msg") }
+                                    }
+                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }
 
                         composable(ProRoutes.COMMUNITY) {
                             CreatorCommunityScreen(
+                                isGuestMode = isGuestMode,
                                 postsState = postsState,
                                 cloudVm = cloudVm,
-                                onOpenChat = { navController.navigate(ProRoutes.CHAT) }
+                                onOpenChat = { navController.navigate(ProRoutes.CHAT) },
+                                onSignInWithGoogle = triggerOptionalGoogleSignIn,
+                                authLoading = authLoading,
+                                authError = authError
                             )
                         }
 
                         composable(ProRoutes.CHAT) {
                             ChatAndNotificationsScreen(
+                                isGuestMode = isGuestMode,
                                 messagesState = messagesState,
                                 notificationsState = notificationsState,
-                                onSendMessage = { to, body -> cloudVm.sendMessage(to, body) },
-                                onBack = { navController.popBackStack() }
+                                onSendMessage = { to, body -> cloudVm?.sendMessage(to, body) },
+                                onSignInWithGoogle = triggerOptionalGoogleSignIn,
+                                onBack = { navController.popBackStack() },
+                                authLoading = authLoading,
+                                authError = authError
                             )
                         }
 
                         composable(ProRoutes.PROFILE) {
                             UserProfileScreen(
+                                isGuestMode = isGuestMode,
                                 profile = profile,
-                                email = user.email.orEmpty(),
-                                projectCount = projectCount,
+                                email = currentUser?.email.orEmpty(),
+                                projectCount = totalProjectCount,
                                 adminAccess = adminAccess,
+                                authLoading = authLoading,
+                                authError = authError,
+                                firebaseConfigWarning = firebaseConfigWarning,
                                 onUpdateProfile = { name, handle, bio, wm ->
-                                    cloudVm.updateProfile(name, handle, bio, wm)
+                                    cloudVm?.updateProfile(name, handle, bio, wm)
                                     scope.launch { prefs.setWatermarkEnabled(wm) }
                                 },
                                 onOpenPremium = { navController.navigate(ProRoutes.PREMIUM) },
                                 onOpenSettings = { navController.navigate(ProRoutes.SETTINGS) },
                                 onOpenAboutCreator = { navController.navigate(ProRoutes.ABOUT_CREATOR) },
                                 onOpenAdmin = { navController.navigate(ProRoutes.ADMIN) },
-                                onSignOut = { signOutUser(credentialManager, scope) }
+                                onSignInWithGoogle = triggerOptionalGoogleSignIn,
+                                onSignOut = handleSignOut
                             )
                         }
 
@@ -532,13 +870,19 @@ private fun AuthenticatedStudioShell(
 
                         composable(ProRoutes.SETTINGS) {
                             SettingsAndHelpScreen(
+                                isGuestMode = isGuestMode,
                                 watermarkEnabled = watermarkPref,
                                 autoSaveEnabled = autoSavePref,
+                                authLoading = authLoading,
+                                authError = authError,
+                                firebaseConfigWarning = firebaseConfigWarning,
                                 onToggleWatermark = { enabled ->
                                     scope.launch { prefs.setWatermarkEnabled(enabled) }
                                     editorVm.updateExportSettings(editorState.exportSettings.copy(includeCreatorWatermark = enabled), context)
                                 },
                                 onToggleAutoSave = { enabled -> scope.launch { prefs.setAutoSaveEnabled(enabled) } },
+                                onSignInWithGoogle = triggerOptionalGoogleSignIn,
+                                onSignOut = handleSignOut,
                                 onOpenAboutCreator = { navController.navigate(ProRoutes.ABOUT_CREATOR) },
                                 onBack = { navController.popBackStack() }
                             )
@@ -554,8 +898,8 @@ private fun AuthenticatedStudioShell(
                                 reportsState = adminReportsState,
                                 usersState = adminUsersState,
                                 studioConfig = studioConfig,
-                                onResolveReport = { id, status -> cloudVm.resolveReportAsAdmin(id, status) },
-                                onUpdateStudioConfig = { ann, feat, wm -> cloudVm.updateStudioConfigAsAdmin(ann, feat, wm) },
+                                onResolveReport = { id, status -> cloudVm?.resolveReportAsAdmin(id, status) },
+                                onUpdateStudioConfig = { ann, feat, wm -> cloudVm?.updateStudioConfigAsAdmin(ann, feat, wm) },
                                 onBack = { navController.popBackStack() }
                             )
                         }

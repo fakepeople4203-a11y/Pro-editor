@@ -76,6 +76,8 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -327,7 +329,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (FirebaseUser) -> Unit,
     configWarning: String? = null
 ) {
     val context = LocalContext.current
@@ -341,6 +343,7 @@ fun AuthScreen(
     }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var activeAuthJob by remember { mutableStateOf<Job?>(null) }
     val displayError = errorMessage ?: configWarning ?: if (credentialManager == null) {
         "Google Sign-In services are unavailable on this device."
     } else {
@@ -351,12 +354,25 @@ fun AuthScreen(
         if (credentialManager == null || configWarning != null) return@LaunchedEffect
         withFrameNanos {}
         delay(350L)
-        attemptAutoSignIn(
+        activeAuthJob?.cancel()
+        activeAuthJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
+            onAuthSuccess = { user ->
+                activeAuthJob = null
+                isLoading = false
+                onAuthSuccess(user)
+            },
+            onUnauthenticated = {
+                activeAuthJob = null
+                isLoading = false
+            },
+            scope = scope,
+            onAuthError = { msg ->
+                activeAuthJob = null
+                isLoading = false
+                errorMessage = msg
+            }
         )
     }
 
@@ -425,7 +441,7 @@ fun AuthScreen(
                         color = ErrorRose,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp),
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Start
                     )
                 }
             }
@@ -436,22 +452,31 @@ fun AuthScreen(
                         errorMessage = "Google Sign-In services are unavailable on this device."
                         return@Button
                     }
+                    activeAuthJob?.cancel()
                     errorMessage = null
                     isLoading = true
-                    onGoogleSignInClicked(
+                    activeAuthJob = onGoogleSignInClicked(
                         context = context,
                         credentialManager = manager,
-                        onAuthSuccess = {
+                        onAuthSuccess = { user ->
+                            activeAuthJob = null
                             isLoading = false
-                            onAuthSuccess()
+                            onAuthSuccess(user)
                         },
                         onAuthError = { msg ->
+                            activeAuthJob = null
                             isLoading = false
                             errorMessage = msg
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { reason ->
+                            activeAuthJob = null
                             isLoading = false
+                            errorMessage = if (!reason.isNullOrBlank()) {
+                                "Google Sign-In cancelled ($reason). If you selected an account, verify your APK's SHA-1 fingerprint is registered in Firebase Console."
+                            } else {
+                                "Google Sign-In was cancelled before completing."
+                            }
                         }
                     )
                 },

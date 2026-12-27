@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.LocalProjectRecord
 import com.example.engine.PhotoProcessingEngine
 import com.example.engine.VideoExportEngine
+import java.util.UUID
 import com.example.model.AspectRatioOption
 import com.example.model.AudioTrackLayer
 import com.example.model.BuiltInFilter
@@ -677,6 +679,101 @@ class EditorViewModel : ViewModel() {
                 }.onFailure { err ->
                     _state.update {
                         it.copy(exportState = ExportUiState.Error(err.localizedMessage ?: "Export failed."))
+                    }
+                }
+            }
+        }
+    }
+
+    fun assignProjectId(projectId: String) {
+        _state.update { it.copy(projectId = projectId) }
+    }
+
+    fun hasEditableContent(): Boolean {
+        val s = _state.value
+        return s.clips.isNotEmpty() ||
+            s.textLayers.isNotEmpty() ||
+            s.audioTracks.isNotEmpty() ||
+            s.keyframes.isNotEmpty() ||
+            s.photoUri != null ||
+            s.photoSourceBitmap != null ||
+            s.collagePreview != null ||
+            !s.grade.isDefault() ||
+            s.projectTitle != "Untitled Edit"
+    }
+
+    fun buildLocalProjectRecord(): LocalProjectRecord {
+        val s = _state.value
+        val resolvedId = s.projectId?.takeIf { it.isNotBlank() } ?: "local_${UUID.randomUUID()}"
+        if (s.projectId != resolvedId) {
+            _state.update { it.copy(projectId = resolvedId) }
+        }
+        return LocalProjectRecord(
+            id = resolvedId,
+            title = s.projectTitle.trim().ifBlank { "Untitled Edit" },
+            projectType = s.projectType,
+            aspectRatio = s.aspectRatio.label,
+            durationMs = s.totalDurationMs,
+            clipCount = s.clips.size.toLong(),
+            mediaUri = s.selectedClip?.uri?.toString() ?: s.photoUri?.toString().orEmpty(),
+            accentHex = if (s.projectType == "PHOTO") "#38BDF8" else "#8B6BFF",
+            adjustmentsSummary = s.grade.summary(),
+            watermarkEnabled = s.exportSettings.includeCreatorWatermark,
+            clips = s.clips,
+            grade = s.grade,
+            textLayers = s.textLayers,
+            audioTracks = s.audioTracks,
+            keyframes = s.keyframes,
+            photoUri = s.photoUri?.toString().orEmpty(),
+            photoRotation = s.photoRotation,
+            photoFlipH = s.photoFlipH,
+            pipOverlayUri = s.pipOverlayUri?.toString().orEmpty(),
+            selectedSticker = s.selectedSticker,
+            removeVideoAudio = s.removeVideoAudio,
+            exportSettings = s.exportSettings
+        )
+    }
+
+    fun loadLocalProject(context: Context, record: LocalProjectRecord) {
+        undoStack.clear()
+        redoStack.clear()
+        val parsedRatio = AspectRatioOption.entries.firstOrNull { it.label == record.aspectRatio }
+            ?: AspectRatioOption.PORTRAIT_9_16
+        val parsedPhotoUri = record.photoUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        val parsedPipUri = record.pipOverlayUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        _state.update {
+            EditorStudioUiState(
+                projectId = record.id,
+                projectTitle = record.title,
+                projectType = record.projectType,
+                clips = record.clips,
+                selectedClipId = record.clips.firstOrNull()?.id,
+                grade = record.grade,
+                aspectRatio = parsedRatio,
+                textLayers = record.textLayers,
+                audioTracks = record.audioTracks,
+                keyframes = record.keyframes,
+                pipOverlayUri = parsedPipUri,
+                selectedSticker = record.selectedSticker,
+                removeVideoAudio = record.removeVideoAudio,
+                photoUri = parsedPhotoUri,
+                photoRotation = record.photoRotation,
+                photoFlipH = record.photoFlipH,
+                exportSettings = record.exportSettings,
+                statusMessage = "Opened \"${record.title}\""
+            )
+        }
+        if (parsedPhotoUri != null && record.projectType == "PHOTO") {
+            viewModelScope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching { PhotoProcessingEngine.loadBitmapSafely(context, parsedPhotoUri, 1440) }.getOrNull()
+                }
+                if (bmp != null) {
+                    _state.update { it.copy(photoSourceBitmap = bmp) }
+                    rerenderPhotoPreview(context)
+                } else {
+                    _state.update {
+                        it.copy(statusMessage = "Opened \"${record.title}\". Re-select the photo if system permissions expired.")
                     }
                 }
             }

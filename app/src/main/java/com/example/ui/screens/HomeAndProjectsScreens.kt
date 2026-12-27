@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
@@ -42,14 +44,17 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.LocalProjectRecord
 import com.example.model.BuiltInFilter
 import com.example.model.BuiltInStudioCatalog
 import com.example.model.ColorPreset
@@ -96,9 +102,11 @@ import com.example.viewmodel.formatDuration
 
 @Composable
 fun HomeDashboardScreen(
+    isGuestMode: Boolean,
     profile: UserProfile?,
     studioConfig: StudioConfig?,
     projectsState: CloudUiState<List<EditorProject>>,
+    localProjects: List<LocalProjectRecord>,
     unreadNotifications: Int,
     onOpenVideoStudio: () -> Unit,
     onOpenPhotoStudio: () -> Unit,
@@ -106,6 +114,7 @@ fun HomeDashboardScreen(
     onOpenEffectsStore: () -> Unit,
     onOpenTemplates: () -> Unit,
     onOpenProjects: () -> Unit,
+    onOpenLocalProject: (LocalProjectRecord) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPremium: () -> Unit,
@@ -195,7 +204,7 @@ fun HomeDashboardScreen(
                         YaseenEditsCreatorBadge(onClick = onOpenAboutCreator)
                         Surface(shape = RoundedCornerShape(50), color = CharcoalHigh.copy(0.85f)) {
                             Text(
-                                text = "${profile?.aiCredits ?: 25} AI CR",
+                                text = if (isGuestMode) "GUEST • LOCAL" else "${profile?.aiCredits ?: 25} AI CR",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SkyCyan,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -204,12 +213,21 @@ fun HomeDashboardScreen(
                     }
                     Column {
                         Text(
-                            text = "Welcome, ${profile?.displayName?.substringBefore(" ") ?: "Creator"}",
+                            text = if (isGuestMode) {
+                                "Welcome, Creator"
+                            } else {
+                                "Welcome, ${profile?.displayName?.substringBefore(" ") ?: "Creator"}"
+                            },
                             style = MaterialTheme.typography.headlineLarge,
                             color = TextPrimary
                         )
                         Text(
-                            text = studioConfig?.announcement ?: "Real Media3 rendering, pro LUTs & Gemini AI tools.",
+                            text = studioConfig?.announcement
+                                ?: if (isGuestMode) {
+                                    "Full editing unlocked offline — projects save safely on device."
+                                } else {
+                                    "Real Media3 rendering, pro LUTs & Gemini AI tools."
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 2,
@@ -274,7 +292,14 @@ fun HomeDashboardScreen(
             ) {
                 QuickToolTile(Icons.Default.FilterVintage, "LUTs", Color(0xFFEC4899), onOpenEffectsStore, Modifier.weight(1f), "8+ Looks")
                 QuickToolTile(Icons.Default.GridView, "Templates", SuccessEmerald, onOpenTemplates, Modifier.weight(1f), "RTL Ready")
-                QuickToolTile(Icons.Default.FolderOpen, "Projects", Color(0xFFF59E0B), onOpenProjects, Modifier.weight(1f), "Cloud Sync")
+                QuickToolTile(
+                    Icons.Default.FolderOpen,
+                    "Projects",
+                    Color(0xFFF59E0B),
+                    onOpenProjects,
+                    Modifier.weight(1f),
+                    if (isGuestMode) "On Device" else "Cloud + Local"
+                )
             }
         }
 
@@ -299,63 +324,73 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Recent Cloud Projects
+        // Recent Projects (local-first in Guest Mode, merged with cloud when signed in)
         item {
             Spacer(Modifier.height(24.dp))
             SectionHeader(
                 title = "Recent Projects",
-                subtitle = "Auto-saved to your private cloud workspace",
+                subtitle = if (isGuestMode) {
+                    "Saved privately on this device (no account required)"
+                } else {
+                    "Local drafts & cloud-synced workspace"
+                },
                 actionLabel = "Manage",
                 onActionClick = onOpenProjects,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             Spacer(Modifier.height(10.dp))
-            when (projectsState) {
-                is CloudUiState.Loading -> {
+            val recentLocal = localProjects.take(3)
+            val cloudList = (projectsState as? CloudUiState.Success)?.data.orEmpty()
+            val syncedIds = localProjects.mapNotNull { it.cloudProjectId }.toSet()
+            val extraCloud = cloudList.filterNot { it.id in syncedIds }.take((3 - recentLocal.size).coerceAtLeast(0))
+
+            if (recentLocal.isEmpty() && extraCloud.isEmpty()) {
+                if (projectsState is CloudUiState.Loading && !isGuestMode) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = ElectricViolet, modifier = Modifier.size(28.dp))
                     }
-                }
-                is CloudUiState.Error -> {
-                    StudioCard(modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text(projectsState.message, style = MaterialTheme.typography.bodySmall, color = ErrorRose)
+                } else {
+                    StudioCard(
+                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                        onClick = onOpenVideoStudio
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                                    .background(ElectricViolet.copy(0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MovieCreation, null, tint = ElectricViolet)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Start your first edit", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text("Import a clip or photo to save projects locally anytime.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                            Icon(Icons.Default.Add, null, tint = SkyCyan)
+                        }
                     }
                 }
-                is CloudUiState.Success -> {
-                    val list = projectsState.data.take(3)
-                    if (list.isEmpty()) {
-                        StudioCard(
-                            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                            onClick = onOpenVideoStudio
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                                        .background(ElectricViolet.copy(0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.MovieCreation, null, tint = ElectricViolet)
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("Start your first edit", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                    Text("Import a clip or photo to auto-save projects here.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                }
-                                Icon(Icons.Default.Add, null, tint = SkyCyan)
-                            }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            list.forEach { proj ->
-                                ProjectSummaryRow(
-                                    project = proj,
-                                    onOpen = if (proj.projectType == "PHOTO") onOpenPhotoStudio else onOpenVideoStudio
-                                )
-                            }
-                        }
+            } else {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    recentLocal.forEach { rec ->
+                        ProjectSummaryRow(
+                            project = rec.toEditorProject(),
+                            badgeLabel = if (rec.cloudProjectId != null) "Synced" else "Local",
+                            badgeColor = if (rec.cloudProjectId != null) SuccessEmerald else SkyCyan,
+                            onOpen = { onOpenLocalProject(rec) }
+                        )
+                    }
+                    extraCloud.forEach { proj ->
+                        ProjectSummaryRow(
+                            project = proj,
+                            badgeLabel = "Cloud",
+                            badgeColor = ElectricViolet,
+                            onOpen = if (proj.projectType == "PHOTO") onOpenPhotoStudio else onOpenVideoStudio
+                        )
                     }
                 }
             }
@@ -467,6 +502,10 @@ private fun TemplatePreviewCard(template: CreativeTemplate, onClick: () -> Unit)
 private fun ProjectSummaryRow(
     project: EditorProject,
     onOpen: () -> Unit,
+    badgeLabel: String? = null,
+    badgeColor: Color = SkyCyan,
+    onRename: (() -> Unit)? = null,
+    onDuplicate: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     StudioCard(
@@ -474,32 +513,75 @@ private fun ProjectSummaryRow(
         onClick = onOpen,
         contentPadding = PaddingValues(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val isPhoto = project.projectType == "PHOTO"
-            val accent = if (isPhoto) SkyCyan else ElectricViolet
-            Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (isPhoto) Icons.Default.PhotoCamera else Icons.Default.MovieCreation,
-                    contentDescription = project.projectType,
-                    tint = accent
-                )
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val isPhoto = project.projectType == "PHOTO"
+                val accent = if (isPhoto) SkyCyan else ElectricViolet
+                Box(
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isPhoto) Icons.Default.PhotoCamera else Icons.Default.MovieCreation,
+                        contentDescription = project.projectType,
+                        tint = accent
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            project.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (badgeLabel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = badgeColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "${project.projectType} • ${project.aspectRatio} • ${formatDuration(project.durationMs)} • ${project.clipCount} clips",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(project.adjustmentsSummary, style = MaterialTheme.typography.bodySmall, color = TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(project.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${project.projectType} • ${project.aspectRatio} • ${formatDuration(project.durationMs)} • ${project.clipCount} clips",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
-                Text(project.adjustmentsSummary, style = MaterialTheme.typography.bodySmall, color = TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (onDelete != null) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete project", tint = ErrorRose)
+            if (onRename != null || onDuplicate != null || onDelete != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onRename != null) {
+                        IconButton(onClick = onRename, modifier = Modifier.testTag("project_rename_button")) {
+                            Icon(Icons.Default.Edit, contentDescription = "Rename project", tint = TextSecondary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    if (onDuplicate != null) {
+                        IconButton(onClick = onDuplicate, modifier = Modifier.testTag("project_duplicate_button")) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate project", tint = SkyCyan, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    if (onDelete != null) {
+                        IconButton(onClick = onDelete, modifier = Modifier.testTag("project_delete_button")) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete project", tint = ErrorRose, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
         }
@@ -508,14 +590,35 @@ private fun ProjectSummaryRow(
 
 @Composable
 fun MyProjectsScreen(
+    isGuestMode: Boolean,
     projectsState: CloudUiState<List<EditorProject>>,
+    localProjects: List<LocalProjectRecord>,
     onBack: () -> Unit,
     onNewVideo: () -> Unit,
     onNewPhoto: () -> Unit,
-    onDeleteProject: (String) -> Unit
+    onOpenLocalProject: (LocalProjectRecord) -> Unit,
+    onRenameLocalProject: (String, String) -> Unit,
+    onDuplicateLocalProject: (String) -> Unit,
+    onDeleteLocalProject: (String) -> Unit,
+    onDeleteCloudProject: (String) -> Unit
 ) {
+    var renameTarget by remember { mutableStateOf<LocalProjectRecord?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteLocalTarget by remember { mutableStateOf<LocalProjectRecord?>(null) }
+    var deleteCloudTarget by remember { mutableStateOf<EditorProject?>(null) }
+
+    val cloudProjects = (projectsState as? CloudUiState.Success)?.data.orEmpty()
+    val syncedCloudIds = remember(localProjects) { localProjects.mapNotNull { it.cloudProjectId }.toSet() }
+    val unlinkedCloudProjects = remember(cloudProjects, syncedCloudIds) {
+        cloudProjects.filterNot { it.id in syncedCloudIds }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioTopBar(title = "My Projects", subtitle = "Cloud-synced drafts & edits", onBack = onBack)
+        StudioTopBar(
+            title = "My Projects",
+            subtitle = if (isGuestMode) "Stored locally on device" else "Local & cloud-synced edits",
+            onBack = onBack
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -535,15 +638,19 @@ fun MyProjectsScreen(
             }
         }
 
-        when (projectsState) {
-            is CloudUiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ElectricViolet)
-            }
-            is CloudUiState.Error -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(projectsState.message, color = ErrorRose, style = MaterialTheme.typography.bodyMedium)
-            }
-            is CloudUiState.Success -> {
-                if (projectsState.data.isEmpty()) {
+        if (localProjects.isEmpty() && unlinkedCloudProjects.isEmpty()) {
+            when {
+                !isGuestMode && projectsState is CloudUiState.Loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = ElectricViolet)
+                    }
+                }
+                !isGuestMode && projectsState is CloudUiState.Error -> {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(projectsState.message, color = ErrorRose, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                else -> {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.FolderOpen, null, tint = TextTertiary, modifier = Modifier.size(56.dp))
@@ -552,22 +659,137 @@ fun MyProjectsScreen(
                             Text("Tap New Video or New Photo to start editing.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                     }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(projectsState.data, key = { it.id }) { proj ->
-                            ProjectSummaryRow(
-                                project = proj,
-                                onOpen = if (proj.projectType == "PHOTO") onNewPhoto else onNewVideo,
-                                onDelete = { onDeleteProject(proj.id) }
-                            )
-                        }
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (localProjects.isNotEmpty()) {
+                    item {
+                        SectionHeader(
+                            title = "On This Device (${localProjects.size})",
+                            subtitle = "Tap any project to reopen, rename, duplicate, or delete"
+                        )
+                    }
+                    items(localProjects, key = { it.id }) { rec ->
+                        ProjectSummaryRow(
+                            project = rec.toEditorProject(),
+                            badgeLabel = if (rec.cloudProjectId != null) "Synced" else "Local",
+                            badgeColor = if (rec.cloudProjectId != null) SuccessEmerald else SkyCyan,
+                            onOpen = { onOpenLocalProject(rec) },
+                            onRename = {
+                                renameTarget = rec
+                                renameDraft = rec.title
+                            },
+                            onDuplicate = { onDuplicateLocalProject(rec.id) },
+                            onDelete = { deleteLocalTarget = rec }
+                        )
+                    }
+                }
+                if (unlinkedCloudProjects.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        SectionHeader(
+                            title = "Cloud Projects (${unlinkedCloudProjects.size})",
+                            subtitle = "Saved in your Google account"
+                        )
+                    }
+                    items(unlinkedCloudProjects, key = { "cloud_${it.id}" }) { proj ->
+                        ProjectSummaryRow(
+                            project = proj,
+                            badgeLabel = "Cloud",
+                            badgeColor = ElectricViolet,
+                            onOpen = if (proj.projectType == "PHOTO") onNewPhoto else onNewVideo,
+                            onDelete = { deleteCloudTarget = proj }
+                        )
                     }
                 }
             }
         }
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = CharcoalElevated,
+            title = { Text("Rename Project", color = TextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(100) },
+                    label = { Text("Project Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("rename_project_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (renameDraft.trim().isNotBlank()) {
+                            onRenameLocalProject(target.id, renameDraft.trim())
+                            renameTarget = null
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_rename_project_button")
+                ) { Text("Save", color = SkyCyan) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    deleteLocalTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteLocalTarget = null },
+            containerColor = CharcoalElevated,
+            title = { Text("Delete Project?", color = ErrorRose) },
+            text = {
+                Text(
+                    "Remove \"${target.title}\" from this device? This cannot be undone.",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteLocalProject(target.id)
+                        deleteLocalTarget = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_project_button")
+                ) { Text("Delete", color = ErrorRose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteLocalTarget = null }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    deleteCloudTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteCloudTarget = null },
+            containerColor = CharcoalElevated,
+            title = { Text("Delete Cloud Project?", color = ErrorRose) },
+            text = {
+                Text(
+                    "Remove \"${target.title}\" from your Google account?",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteCloudProject(target.id)
+                    deleteCloudTarget = null
+                }) { Text("Delete", color = ErrorRose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCloudTarget = null }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
     }
 }
 

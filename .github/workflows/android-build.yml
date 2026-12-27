@@ -174,17 +174,20 @@ jobs:
           set -euo pipefail
           if [[ -f debug.keystore ]]; then
             echo "created_on_runner=false" >> "$GITHUB_OUTPUT"
+            echo "signing_source=repository debug.keystore" >> "$GITHUB_OUTPUT"
             echo "Using existing debug.keystore."
           elif [[ -n "${DEBUG_KEYSTORE_BASE64}" ]]; then
             printf '%s' "${DEBUG_KEYSTORE_BASE64}" | base64 --decode > debug.keystore
             echo "created_on_runner=true" >> "$GITHUB_OUTPUT"
+            echo "signing_source=DEBUG_KEYSTORE_BASE64 secret" >> "$GITHUB_OUTPUT"
             echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
           elif [[ -f debug.keystore.base64 ]]; then
             base64 --decode debug.keystore.base64 > debug.keystore
             echo "created_on_runner=true" >> "$GITHUB_OUTPUT"
+            echo "signing_source=repository debug.keystore.base64" >> "$GITHUB_OUTPUT"
             echo "Restored debug.keystore from repository debug.keystore.base64."
           else
-            echo "::warning::No debug keystore found; generating temporary CI debug.keystore. Google Sign-In requires registering this keystore's SHA-1 in Firebase."
+            echo "::warning::No debug keystore found; generating temporary CI debug.keystore. Google Sign-In will fail with SHA-1 mismatch unless you set the DEBUG_KEYSTORE_BASE64 secret or register the generated SHA-1 in Firebase."
             keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
@@ -195,6 +198,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
             echo "created_on_runner=true" >> "$GITHUB_OUTPUT"
+            echo "signing_source=temporary CI-generated keystore (NOT AI Studio debug.keystore)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Collect CI environment diagnostics
@@ -353,6 +357,99 @@ jobs:
             echo "- **Size:** ${SIZE_HUMAN}"
             echo "- **SHA-256:** \`${SHA256}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify APK Signing Certificates & Firebase SHA-1 Match
+        if: steps.build_debug.outcome == 'success' || steps.build_release.outcome == 'success'
+        shell: bash
+        env:
+          DEBUG_SIGNING_SOURCE: ${{ steps.debug_ks.outputs.signing_source }}
+        run: |
+          set -euo pipefail
+          mkdir -p build-logs
+          LOG_FILE="build-logs/apk-signing-verification.log"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          {
+            echo "=== APK SIGNING & FIREBASE SHA-1 VERIFICATION ==="
+            echo "Debug signing source: ${DEBUG_SIGNING_SOURCE:-unknown}"
+            echo "apksigner: ${APKSIGNER:-NOT FOUND}"
+          } | tee "${LOG_FILE}"
+
+          if [[ -z "${APKSIGNER}" ]]; then
+            echo "::warning::apksigner not found under ${SDK_ROOT}/build-tools; skipping certificate verification."
+            exit 0
+          fi
+
+          verify_apk() {
+            local LABEL="$1"
+            local APK_PATH="$2"
+            local SOURCE_DESC="$3"
+            [[ -s "${APK_PATH}" ]] || return 0
+
+            local CERT_OUT
+            CERT_OUT="$("${APKSIGNER}" verify --print-certs "${APK_PATH}" 2>&1)"
+            echo "" | tee -a "${LOG_FILE}"
+            echo "--- ${LABEL}: ${APK_PATH} (${SOURCE_DESC}) ---" | tee -a "${LOG_FILE}"
+            echo "${CERT_OUT}" | tee -a "${LOG_FILE}"
+
+            local SHA1_HEX SHA256_HEX SHA1_COLON
+            SHA1_HEX="$(echo "${CERT_OUT}" | grep -m1 -oE 'SHA-1 digest: [0-9a-fA-F]+' | awk '{print tolower($3)}' || true)"
+            SHA256_HEX="$(echo "${CERT_OUT}" | grep -m1 -oE 'SHA-256 digest: [0-9a-fA-F]+' | awk '{print tolower($3)}' || true)"
+            SHA1_COLON="$(echo "${SHA1_HEX}" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g;s/:$//')"
+
+            {
+              echo "### ${LABEL} Signing Verification"
+              echo "- **Signing Source:** ${SOURCE_DESC}"
+              echo "- **APK SHA-1 (Firebase format):** \`${SHA1_COLON:-unavailable}\`"
+              echo "- **APK SHA-1 (raw):** \`${SHA1_HEX:-unavailable}\`"
+              echo "- **APK SHA-256:** \`${SHA256_HEX:-unavailable}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            if [[ -f app/google-services.json && -n "${SHA1_HEX}" ]]; then
+              python3 - "${SHA1_HEX}" "${SHA1_COLON}" "${LABEL}" <<'PY' | tee -a "${LOG_FILE}" >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+
+          apk_sha1, apk_sha1_colon, label = sys.argv[1].lower(), sys.argv[2], sys.argv[3]
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          target_pkg = "com.aistudio.proeditor.yxmkrp"
+          client = None
+          for c in data.get("client", []):
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              if pkg == target_pkg:
+                  client = c
+                  break
+
+          if not client:
+              print(f"- **Firebase Check:** MISMATCH — package `{target_pkg}` not found in `app/google-services.json`.")
+              sys.exit(0)
+
+          oauth_clients = client.get("oauth_client", [])
+          registered_sha1s = sorted({
+              oc.get("android_info", {}).get("certificate_hash", "").lower()
+              for oc in oauth_clients
+              if oc.get("client_type") == 1 and oc.get("android_info", {}).get("certificate_hash")
+          })
+          has_web_client = any(oc.get("client_type") == 3 for oc in oauth_clients)
+
+          print(f"- **Web OAuth Client (`client_type: 3`):** {'PRESENT' if has_web_client else 'MISSING'}")
+          print(f"- **Firebase Registered SHA-1(s):** {', '.join(f'`{h}`' for h in registered_sha1s) if registered_sha1s else 'NONE'}")
+
+          if apk_sha1 in registered_sha1s:
+              print(f"- **SHA-1 Match Status:** MATCH — `{label}` signing key is registered in `app/google-services.json`.")
+          else:
+              print(f"- **SHA-1 Match Status:** **MISMATCH** — Google Sign-In will fail until you add `{apk_sha1_colon}` to Firebase Console (or sign with the matching keystore via `DEBUG_KEYSTORE_BASE64`).")
+              print(f"::warning::{label} SHA-1 ({apk_sha1_colon}) is NOT registered in app/google-services.json!", file=sys.stderr)
+          PY
+            else
+              echo "- **Firebase Check:** Skipped (\`app/google-services.json\` missing or SHA-1 unavailable)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+
+          verify_apk "Debug APK" "app/build/outputs/apk/debug/app-debug.apk" "${DEBUG_SIGNING_SOURCE:-unknown}"
+          verify_apk "Release APK" "app/build/outputs/apk/release/app-release.apk" "RELEASE_KEYSTORE_BASE64 secret"
 
       - name: Clean up temporary signing files
         if: always()

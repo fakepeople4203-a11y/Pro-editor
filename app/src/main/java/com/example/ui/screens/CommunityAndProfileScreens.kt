@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -96,9 +97,13 @@ import com.example.viewmodel.CloudUiState
 
 @Composable
 fun CreatorCommunityScreen(
+    isGuestMode: Boolean,
     postsState: CloudUiState<List<CommunityPost>>,
-    cloudVm: CloudStudioViewModel,
-    onOpenChat: () -> Unit
+    cloudVm: CloudStudioViewModel?,
+    onOpenChat: () -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    authLoading: Boolean = false,
+    authError: String? = null
 ) {
     var showPublishDialog by remember { mutableStateOf(false) }
     var activePostForComments by remember { mutableStateOf<CommunityPost?>(null) }
@@ -114,14 +119,55 @@ fun CreatorCommunityScreen(
                 Text("Creator Community", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                 Text("Share edits, LUTs & feedback worldwide", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
-            Row {
-                IconButton(onClick = onOpenChat, modifier = Modifier.testTag("community_chat_button")) {
-                    Icon(Icons.Default.ChatBubbleOutline, "Messages", tint = SkyCyan)
-                }
-                IconButton(onClick = { showPublishDialog = true }, modifier = Modifier.testTag("community_publish_button")) {
-                    Icon(Icons.Default.Add, "Publish post", tint = ElectricViolet)
+            if (!isGuestMode) {
+                Row {
+                    IconButton(onClick = onOpenChat, modifier = Modifier.testTag("community_chat_button")) {
+                        Icon(Icons.Default.ChatBubbleOutline, "Messages", tint = SkyCyan)
+                    }
+                    IconButton(onClick = { showPublishDialog = true }, modifier = Modifier.testTag("community_publish_button")) {
+                        Icon(Icons.Default.Add, "Publish post", tint = ElectricViolet)
+                    }
                 }
             }
+        }
+
+        if (isGuestMode || cloudVm == null) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                StudioCard(Modifier.fillMaxWidth()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.VerifiedUser, null, tint = SkyCyan, modifier = Modifier.size(44.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("Optional Cloud Community", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "You're editing in Guest Mode with full local studio tools. Sign in with Google whenever you want to browse, publish, like, or comment in the community.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        if (!authError.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(authError, style = MaterialTheme.typography.bodySmall, color = ErrorRose)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = onSignInWithGoogle,
+                            enabled = !authLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBlack),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("community_sign_in_button")
+                        ) {
+                            if (authLoading) {
+                                CircularProgressIndicator(Modifier.size(20.dp), ObsidianBlack, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.VerifiedUser, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+            return@Column
         }
 
         when (postsState) {
@@ -219,7 +265,7 @@ fun CreatorCommunityScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (title.isNotBlank()) {
-                        cloudVm.publishPost(title, caption, mediaType, "9:16", "Obsidian Neon")
+                        cloudVm?.publishPost(title, caption, mediaType, "9:16", "Obsidian Neon")
                         showPublishDialog = false
                     }
                 }) { Text("Publish", color = SkyCyan) }
@@ -230,9 +276,9 @@ fun CreatorCommunityScreen(
         )
     }
 
-    if (activePostForComments != null) {
+    if (activePostForComments != null && cloudVm != null) {
         val post = activePostForComments!!
-        val commentsFlow = remember(post.id) { cloudVm.observeComments(post.id) }
+        val commentsFlow = remember(post.id, cloudVm) { cloudVm.observeComments(post.id) }
         val comments by commentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
         var commentInput by remember { mutableStateOf("") }
         AlertDialog(
@@ -289,7 +335,7 @@ fun CreatorCommunityScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (reason.trim().length >= 3) {
-                        cloudVm.submitReport(post.id, "POST", reason)
+                        cloudVm?.submitReport(post.id, "POST", reason)
                         activePostForReport = null
                     }
                 }) { Text("Submit Report", color = ErrorRose) }
@@ -303,17 +349,55 @@ fun CreatorCommunityScreen(
 
 @Composable
 fun ChatAndNotificationsScreen(
+    isGuestMode: Boolean,
     messagesState: CloudUiState<List<DirectMessage>>,
     notificationsState: CloudUiState<List<AppNotification>>,
     onSendMessage: (String, String) -> Unit,
-    onBack: () -> Unit
+    onSignInWithGoogle: () -> Unit,
+    onBack: () -> Unit,
+    authLoading: Boolean = false,
+    authError: String? = null
 ) {
     var tab by remember { mutableStateOf("NOTIFICATIONS") }
     var recipientUid by remember { mutableStateOf("") }
     var msgBody by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioTopBar(title = "Inbox & Activity", subtitle = "Private encrypted cloud messaging", onBack = onBack)
+        StudioTopBar(title = "Inbox & Activity", subtitle = if (isGuestMode) "Cloud messaging (optional sign-in)" else "Private encrypted cloud messaging", onBack = onBack)
+        if (isGuestMode) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                StudioCard(Modifier.fillMaxWidth()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Notifications, null, tint = SkyCyan, modifier = Modifier.size(44.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("Cloud Inbox & Sync", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Sign in with Google optionally to access private messages and cloud export notifications. All local exports and editing remain available without an account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        if (!authError.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(authError, style = MaterialTheme.typography.bodySmall, color = ErrorRose)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = onSignInWithGoogle,
+                            enabled = !authLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBlack),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Default.VerifiedUser, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
         Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(tab == "NOTIFICATIONS", { tab = "NOTIFICATIONS" }, { Text("Notifications") })
             FilterChip(tab == "CHAT", { tab = "CHAT" }, { Text("Private Chat") })
@@ -394,15 +478,20 @@ fun ChatAndNotificationsScreen(
 
 @Composable
 fun UserProfileScreen(
+    isGuestMode: Boolean,
     profile: UserProfile?,
     email: String,
     projectCount: Int,
     adminAccess: Boolean,
+    authLoading: Boolean = false,
+    authError: String? = null,
+    firebaseConfigWarning: String? = null,
     onUpdateProfile: (String, String, String, Boolean) -> Unit,
     onOpenPremium: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAboutCreator: () -> Unit,
     onOpenAdmin: () -> Unit,
+    onSignInWithGoogle: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
@@ -422,32 +511,99 @@ fun UserProfileScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            (profile?.displayName ?: "C").take(1).uppercase(),
+                            if (isGuestMode) "G" else (profile?.displayName ?: "C").take(1).uppercase(),
                             style = MaterialTheme.typography.headlineLarge,
                             color = TextPrimary
                         )
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(profile?.displayName ?: "Creator", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                        Text("@${profile?.handle ?: "creator"}", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
-                        Text(email, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(
+                            if (isGuestMode) "Guest Creator" else (profile?.displayName ?: "Creator"),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary
+                        )
+                        Text(
+                            if (isGuestMode) "Offline / Local Mode" else "@${profile?.handle ?: "creator"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SkyCyan
+                        )
+                        Text(
+                            if (isGuestMode) "All editing features unlocked locally" else email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
                     }
-                    IconButton(onClick = { showEditDialog = true }, modifier = Modifier.testTag("profile_edit_button")) {
-                        Icon(Icons.Default.Edit, "Edit profile", tint = ElectricViolet)
+                    if (!isGuestMode) {
+                        IconButton(onClick = { showEditDialog = true }, modifier = Modifier.testTag("profile_edit_button")) {
+                            Icon(Icons.Default.Edit, "Edit profile", tint = ElectricViolet)
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    profile?.bio?.ifBlank { "Editing with Pro Editor by Yaseen Edits." } ?: "",
+                    if (isGuestMode) {
+                        "Projects save on this device. Sign in optionally anytime to sync local projects to your Google account."
+                    } else {
+                        profile?.bio?.ifBlank { "Editing with Pro Editor by Yaseen Edits." } ?: ""
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    StatColumn("$projectCount", "Projects")
-                    StatColumn("${profile?.aiCredits ?: 25}", "AI Credits")
-                    StatColumn(profile?.membershipTier ?: "FREE", "Tier")
+                    StatColumn("$projectCount", if (isGuestMode) "Local Projects" else "Projects")
+                    StatColumn(if (isGuestMode) "Local" else "${profile?.aiCredits ?: 25}", if (isGuestMode) "Storage" else "AI Credits")
+                    StatColumn(if (isGuestMode) "GUEST" else (profile?.membershipTier ?: "FREE"), "Mode")
+                }
+            }
+        }
+
+        if (isGuestMode) {
+            item {
+                val visibleAuthMessage = authError ?: firebaseConfigWarning
+                StudioCard(Modifier.fillMaxWidth(), borderColor = SkyCyan.copy(0.45f)) {
+                    Text("Optional Google Sign-In", style = MaterialTheme.typography.titleMedium, color = SkyCyan)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Backup and sync your local projects across devices, use Creator Community, and keep local copies safe during migration.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    if (!visibleAuthMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ErrorRose.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, ErrorRose.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = visibleAuthMessage,
+                                color = ErrorRose,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = onSignInWithGoogle,
+                        enabled = !authLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBlack),
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("profile_google_sign_in_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        if (authLoading) {
+                            CircularProgressIndicator(Modifier.size(20.dp), ObsidianBlack, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connecting Google Account...", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(Icons.Default.VerifiedUser, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -509,16 +665,18 @@ fun UserProfileScreen(
             }
         }
 
-        item {
-            Button(
-                onClick = onSignOut,
-                colors = ButtonDefaults.buttonColors(containerColor = ErrorRose.copy(0.16f), contentColor = ErrorRose),
-                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Sign Out")
+        if (!isGuestMode) {
+            item {
+                Button(
+                    onClick = onSignOut,
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRose.copy(0.16f), contentColor = ErrorRose),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign Out (Return to Guest Mode)")
+                }
             }
         }
     }
@@ -619,16 +777,77 @@ private fun PerkRow(label: String, tint: Color) {
 
 @Composable
 fun SettingsAndHelpScreen(
+    isGuestMode: Boolean,
     watermarkEnabled: Boolean,
     autoSaveEnabled: Boolean,
+    authLoading: Boolean = false,
+    authError: String? = null,
+    firebaseConfigWarning: String? = null,
     onToggleWatermark: (Boolean) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    onSignOut: () -> Unit,
     onOpenAboutCreator: () -> Unit,
     onBack: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioTopBar(title = "Settings & Help Center", subtitle = "Preferences, privacy & creator credits", onBack = onBack)
+        StudioTopBar(title = "Settings & Help Center", subtitle = "Preferences, account & creator credits", onBack = onBack)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                val visibleAuthMessage = authError ?: firebaseConfigWarning
+                StudioCard(Modifier.fillMaxWidth(), borderColor = if (isGuestMode) SkyCyan.copy(0.4f) else CharcoalOutline) {
+                    Text(
+                        if (isGuestMode) "Account • Guest Mode" else "Account • Google Connected",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (isGuestMode) {
+                            "Editing works completely offline without an account. Sign in with Google optionally to sync local projects to the cloud."
+                        } else {
+                            "Signed in with Google. Local drafts stay safe on this device even if you sign out."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    if (isGuestMode && !visibleAuthMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(visibleAuthMessage, color = ErrorRose, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (isGuestMode) {
+                        Button(
+                            onClick = onSignInWithGoogle,
+                            enabled = !authLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBlack),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_google_sign_in_button")
+                        ) {
+                            if (authLoading) {
+                                CircularProgressIndicator(Modifier.size(18.dp), ObsidianBlack, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Connecting...")
+                            } else {
+                                Icon(Icons.Default.VerifiedUser, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onSignOut,
+                            colors = ButtonDefaults.buttonColors(containerColor = ErrorRose.copy(0.16f), contentColor = ErrorRose),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign Out")
+                        }
+                    }
+                }
+            }
             item {
                 StudioCard(Modifier.fillMaxWidth()) {
                     Text("Studio Preferences", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
@@ -643,8 +862,8 @@ fun SettingsAndHelpScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Cloud Auto-Save", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                            Text("Sync edits automatically to Firestore", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            Text("Auto-Save Locally", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            Text("Keep edits saved on device (and sync when signed in)", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(checked = autoSaveEnabled, onCheckedChange = onToggleAutoSave)
                     }
