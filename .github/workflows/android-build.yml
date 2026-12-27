@@ -20,7 +20,7 @@ env:
   JAVA_VERSION: '21'
   ANDROID_COMPILE_PLATFORM: 'platforms;android-37.0'
   ANDROID_BUILD_TOOLS: 'build-tools;37.0.0'
-  CI_GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
+  CI_GRADLE_JVM_ARG: '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
 
 jobs:
   build-android-apk:
@@ -185,7 +185,7 @@ jobs:
             echo "Restored debug.keystore from repository debug.keystore.base64."
           else
             echo "::warning::No debug keystore found; generating temporary CI debug.keystore. Google Sign-In requires registering this keystore's SHA-1 in Firebase."
-            keytool -genkeypair -v \
+            keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -193,9 +193,40 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+              -dname "CN=Android Debug,O=Android,C=US"
             echo "created_on_runner=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Collect CI environment diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p build-logs
+          {
+            echo "=== DATE (UTC) ==="
+            date -u
+            echo "=== JAVA ==="
+            java -version 2>&1
+            echo "=== MEMORY ==="
+            free -h 2>&1
+            echo "=== DISK ==="
+            df -h 2>&1
+            echo "=== ANDROID SDK ==="
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+            echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+            ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/platforms" 2>&1
+            ls -la "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" 2>&1
+            echo "=== KEY PROJECT FILES (presence only, no secret values) ==="
+            for f in gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties gradle.properties settings.gradle.kts build.gradle.kts app/build.gradle.kts gradle/libs.versions.toml app/google-services.json app/src/main/res/values/firebase_applet_config.xml .env .env.example debug.keystore debug.keystore.base64; do
+              if [[ -f "$f" ]]; then
+                echo "PRESENT: $f ($(wc -c < "$f") bytes)"
+              else
+                echo "MISSING: $f"
+              fi
+            done
+          } > build-logs/environment-diagnostics.log 2>&1
+          echo "Saved CI environment diagnostics to build-logs/environment-diagnostics.log"
 
       - name: Check release signing availability
         id: check_release
@@ -223,8 +254,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Starting Debug APK build..."
-          GRADLE_OPTS="${CI_GRADLE_OPTS}" ./gradlew :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee build-logs/debug-build.log
+          mkdir -p build-logs
+          echo "Starting Debug APK build with --stacktrace --info..."
+          set +e
+          ./gradlew :app:assembleDebug \
+            "${CI_GRADLE_JVM_ARG}" \
+            --stacktrace \
+            --info \
+            --no-daemon \
+            2>&1 | tee build-logs/debug-build.log
+          GRADLE_EXIT="${PIPESTATUS[0]}"
+          set -e
+
+          if [[ "${GRADLE_EXIT}" -ne 0 ]]; then
+            echo "::error::Gradle :app:assembleDebug failed with exit code ${GRADLE_EXIT}."
+            {
+              echo "=== GRADLE FAILURE SUMMARY (exit ${GRADLE_EXIT}) ==="
+              grep -nE "^FAILURE:|^\* What went wrong:|^> Task .+ FAILED|^Caused by:|^[[:space:]]*e: |Exception:|Error:|OutOfMemoryError" build-logs/debug-build.log || true
+              echo ""
+              echo "=== LAST 150 LINES OF debug-build.log ==="
+              tail -n 150 build-logs/debug-build.log || true
+            } > build-logs/debug-failure-summary.txt
+            {
+              echo "### Debug APK Build Failed (exit \`${GRADLE_EXIT}\`)"
+              echo "Full logs and Gradle reports are uploaded in the **\`pro-editor-build-logs\`** artifact."
+              echo '```text'
+              head -n 80 build-logs/debug-failure-summary.txt || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "${GRADLE_EXIT}"
+          fi
 
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [[ ! -s "${APK_PATH}" ]]; then
@@ -251,14 +310,34 @@ jobs:
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          mkdir -p build-logs
           RELEASE_KS_PATH="${RUNNER_TEMP}/my-upload-key.jks"
           printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${RELEASE_KS_PATH}"
           chmod 600 "${RELEASE_KS_PATH}"
 
-          echo "Starting signed Release APK build..."
+          echo "Starting signed Release APK build with --stacktrace --info..."
+          set +e
           KEYSTORE_PATH="${RELEASE_KS_PATH}" \
-            GRADLE_OPTS="${CI_GRADLE_OPTS}" \
-            ./gradlew :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee build-logs/release-build.log
+            ./gradlew :app:assembleRelease \
+            "${CI_GRADLE_JVM_ARG}" \
+            --stacktrace \
+            --info \
+            --no-daemon \
+            2>&1 | tee build-logs/release-build.log
+          GRADLE_EXIT="${PIPESTATUS[0]}"
+          set -e
+
+          if [[ "${GRADLE_EXIT}" -ne 0 ]]; then
+            echo "::error::Gradle :app:assembleRelease failed with exit code ${GRADLE_EXIT}."
+            {
+              echo "=== RELEASE GRADLE FAILURE SUMMARY (exit ${GRADLE_EXIT}) ==="
+              grep -nE "^FAILURE:|^\* What went wrong:|^> Task .+ FAILED|^Caused by:|^[[:space:]]*e: |Exception:|Error:|OutOfMemoryError" build-logs/release-build.log || true
+              echo ""
+              echo "=== LAST 150 LINES OF release-build.log ==="
+              tail -n 150 build-logs/release-build.log || true
+            } > build-logs/release-failure-summary.txt
+            exit "${GRADLE_EXIT}"
+          fi
 
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [[ ! -s "${APK_PATH}" ]]; then
@@ -302,7 +381,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Build Logs
+      - name: Upload Build Logs & Gradle Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -310,5 +389,9 @@ jobs:
           path: |
             build-logs/
             app/build/outputs/logs/
+            build/reports/
+            app/build/reports/
+            hs_err_pid*.log
+            app/hs_err_pid*.log
           if-no-files-found: ignore
           retention-days: 14
