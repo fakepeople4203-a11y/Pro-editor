@@ -53,6 +53,7 @@ class AudioRecorderEngine(private val context: Context) {
 
     fun stopRecording(): Pair<Uri, Long>? {
         val file = outputFile
+        outputFile = null
         val duration = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(300L)
         return try {
             recorder?.stop()
@@ -79,5 +80,6 @@ class AudioRecorderEngine(private val context: Context) {
         } catch (_: Exception) {
         }
         recorder = null
+        outputFile = null
     }
 }

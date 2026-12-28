@@ -7,12 +7,16 @@ import com.example.model.AspectRatioOption
 import com.example.model.AudioTrackLayer
 import com.example.model.ColorGradeState
 import com.example.model.ColorPreset
+import com.example.model.CustomCanvasSize
 import com.example.model.EditorProject
 import com.example.model.ExportSettings
 import com.example.model.KeyframePoint
+import com.example.model.MaskShape
+import com.example.model.StudioLayer
 import com.example.model.TextAnimationStyle
 import com.example.model.TextOverlayLayer
 import com.example.model.TextScriptFont
+import com.example.model.TracksMeta
 import com.example.model.TransitionStyle
 import com.example.model.VideoClipItem
 import com.google.firebase.Timestamp
@@ -32,6 +36,7 @@ import java.util.UUID
 private const val LOCAL_STORE_TAG = "LocalProjectStore"
 private const val PROJECTS_FILE_NAME = "local_projects_v1.json"
 private const val PRESETS_FILE_NAME = "local_presets_v1.json"
+private const val RECOVERY_FILE_NAME = "recovery_snapshot_v1.json"
 
 data class LocalProjectRecord(
     val id: String = "local_${UUID.randomUUID()}",
@@ -60,7 +65,10 @@ data class LocalProjectRecord(
     val pipOverlayUri: String = "",
     val selectedSticker: String? = null,
     val removeVideoAudio: Boolean = false,
-    val exportSettings: ExportSettings = ExportSettings()
+    val exportSettings: ExportSettings = ExportSettings(),
+    val layers: List<StudioLayer> = emptyList(),
+    val tracksMeta: TracksMeta = TracksMeta(),
+    val customCanvas: CustomCanvasSize = CustomCanvasSize()
 ) {
     fun toEditorProject(): EditorProject = EditorProject(
         id = id,
@@ -91,6 +99,7 @@ class LocalProjectStore(private val storageDir: File) {
 
     private val projectsFile = File(storageDir, PROJECTS_FILE_NAME)
     private val presetsFile = File(storageDir, PRESETS_FILE_NAME)
+    private val recoveryFile = File(storageDir, RECOVERY_FILE_NAME)
     private val mutex = Mutex()
 
     private val _projects = MutableStateFlow(readProjectsFromDisk())
@@ -201,6 +210,32 @@ class LocalProjectStore(private val storageDir: File) {
         withContext(Dispatchers.IO) { writePresetsToDisk(next) }
         _presets.value = next
         preset
+    }
+
+    suspend fun saveRecoverySnapshot(record: LocalProjectRecord) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!storageDir.exists()) storageDir.mkdirs()
+                atomicWrite(recoveryFile, encodeProject(record).toString())
+            }
+        }
+    }
+
+    suspend fun loadRecoverySnapshot(): LocalProjectRecord? = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!recoveryFile.exists()) return@withContext null
+                val raw = recoveryFile.readText(Charsets.UTF_8)
+                if (raw.isBlank()) return@withContext null
+                decodeProject(JSONObject(raw))
+            }.getOrNull()
+        }
+    }
+
+    suspend fun clearRecoverySnapshot() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching { if (recoveryFile.exists()) recoveryFile.delete() }
+        }
     }
 
     private fun readProjectsFromDisk(): List<LocalProjectRecord> {
@@ -328,6 +363,8 @@ class LocalProjectStore(private val storageDir: File) {
                 put("contrast", p.grade.contrast.toDouble())
                 put("saturation", p.grade.saturation.toDouble())
                 put("exposure", p.grade.exposure.toDouble())
+                put("highlights", p.grade.highlights.toDouble())
+                put("shadows", p.grade.shadows.toDouble())
                 put("temperature", p.grade.temperature.toDouble())
                 put("tint", p.grade.tint.toDouble())
                 put("redGain", p.grade.redGain.toDouble())
@@ -338,6 +375,8 @@ class LocalProjectStore(private val storageDir: File) {
                 put("fade", p.grade.fade.toDouble())
                 put("grain", p.grade.grain.toDouble())
                 put("blurRadius", p.grade.blurRadius.toDouble())
+                put("vibrance", p.grade.vibrance.toDouble())
+                put("gamma", p.grade.gamma.toDouble())
             }
         )
 
@@ -349,6 +388,9 @@ class LocalProjectStore(private val storageDir: File) {
                 put("qualityPercent", p.exportSettings.qualityPercent)
                 put("format", p.exportSettings.format)
                 put("includeCreatorWatermark", p.exportSettings.includeCreatorWatermark)
+                put("videoCodec", p.exportSettings.videoCodec)
+                put("videoBitrateMbps", p.exportSettings.videoBitrateMbps)
+                put("audioBitrateKbps", p.exportSettings.audioBitrateKbps)
             }
         )
 
@@ -364,14 +406,37 @@ class LocalProjectStore(private val storageDir: File) {
                             put("originalDurationMs", c.originalDurationMs)
                             put("trimStartMs", c.trimStartMs)
                             put("trimEndMs", c.trimEndMs)
+                            put("startOffsetMs", c.startOffsetMs)
+                            put("trackIndex", c.trackIndex)
                             put("speed", c.speed.toDouble())
                             put("rotationDegrees", c.rotationDegrees)
+                            put("cropScale", c.cropScale.toDouble())
+                            put("posX", c.posX.toDouble())
+                            put("posY", c.posY.toDouble())
+                            put("opacity", c.opacity.toDouble())
+                            put("anchorX", c.anchorX.toDouble())
+                            put("anchorY", c.anchorY.toDouble())
+                            put("flipHorizontal", c.flipHorizontal)
+                            put("flipVertical", c.flipVertical)
+                            put("zIndex", c.zIndex)
                             put("volume", c.volume.toDouble())
                             put("muted", c.muted)
+                            put("locked", c.locked)
                             put("reversed", c.reversed)
+                            if (c.freezeFrameMs != null) put("freezeFrameMs", c.freezeFrameMs)
                             put("transition", c.transition.name)
+                            put("transitionDurationMs", c.transitionDurationMs)
+                            put("maskShape", c.maskShape.name)
                             put("chromaKeyEnabled", c.chromaKeyEnabled)
+                            put("chromaKeyColorHex", c.chromaKeyColorHex)
+                            put("chromaKeySimilarity", c.chromaKeySimilarity.toDouble())
+                            put("chromaKeySmoothness", c.chromaKeySmoothness.toDouble())
+                            if (c.reversedUri != null) put("reversedUri", c.reversedUri.toString())
                             put("stabilizationNote", c.stabilizationNote)
+                            put("masks", LocalLayerJsonCodec.encodeMasks(c.masks))
+                            put("speedRamp", LocalLayerJsonCodec.encodeSpeedRamp(c.speedRamp))
+                            put("effects", LocalLayerJsonCodec.encodeEffects(c.effects))
+                            LocalLayerJsonCodec.encodeMotionTrack(c.motionTrack)?.let { put("motionTrack", it) }
                         }
                     )
                 }
@@ -417,7 +482,12 @@ class LocalProjectStore(private val storageDir: File) {
                             put("durationMs", a.durationMs)
                             put("trimStartMs", a.trimStartMs)
                             put("trimEndMs", a.trimEndMs)
+                            put("startOffsetMs", a.startOffsetMs)
+                            put("speed", a.speed.toDouble())
                             put("volume", a.volume.toDouble())
+                            put("muted", a.muted)
+                            put("locked", a.locked)
+                            put("trackIndex", a.trackIndex)
                             put("fadeInMs", a.fadeInMs)
                             put("fadeOutMs", a.fadeOutMs)
                             put("isVoiceOver", a.isVoiceOver)
@@ -445,6 +515,10 @@ class LocalProjectStore(private val storageDir: File) {
                 }
             }
         )
+
+        put("layers", LocalLayerJsonCodec.encodeLayers(p.layers))
+        put("tracksMeta", LocalLayerJsonCodec.encodeTracksMeta(p.tracksMeta))
+        put("customCanvas", LocalLayerJsonCodec.encodeCustomCanvas(p.customCanvas))
     }
 
     private fun decodeProject(o: JSONObject): LocalProjectRecord {
@@ -456,6 +530,8 @@ class LocalProjectStore(private val storageDir: File) {
                 contrast = g.optDouble("contrast", 1.0).toFloat(),
                 saturation = g.optDouble("saturation", 1.0).toFloat(),
                 exposure = g.optDouble("exposure", 0.0).toFloat(),
+                highlights = g.optDouble("highlights", 0.0).toFloat(),
+                shadows = g.optDouble("shadows", 0.0).toFloat(),
                 temperature = g.optDouble("temperature", 0.0).toFloat(),
                 tint = g.optDouble("tint", 0.0).toFloat(),
                 redGain = g.optDouble("redGain", 1.0).toFloat(),
@@ -465,7 +541,9 @@ class LocalProjectStore(private val storageDir: File) {
                 sharpen = g.optDouble("sharpen", 0.0).toFloat(),
                 fade = g.optDouble("fade", 0.0).toFloat(),
                 grain = g.optDouble("grain", 0.0).toFloat(),
-                blurRadius = g.optDouble("blurRadius", 0.0).toFloat()
+                blurRadius = g.optDouble("blurRadius", 0.0).toFloat(),
+                vibrance = g.optDouble("vibrance", 0.0).toFloat().coerceIn(-1f, 1f),
+                gamma = g.optDouble("gamma", 1.0).toFloat().coerceIn(0.4f, 2.2f)
             )
         } else ColorGradeState()
 
@@ -476,7 +554,10 @@ class LocalProjectStore(private val storageDir: File) {
                 fps = e.optInt("fps", 30),
                 qualityPercent = e.optInt("qualityPercent", 85),
                 format = e.optString("format", "MP4"),
-                includeCreatorWatermark = e.optBoolean("includeCreatorWatermark", true)
+                includeCreatorWatermark = e.optBoolean("includeCreatorWatermark", true),
+                videoCodec = e.optString("videoCodec", "H264").let { if (it == "H265") "H265" else "H264" },
+                videoBitrateMbps = e.optInt("videoBitrateMbps", 8).coerceIn(2, 30),
+                audioBitrateKbps = e.optInt("audioBitrateKbps", 128).coerceIn(64, 256)
             )
         } else ExportSettings()
 
@@ -494,15 +575,39 @@ class LocalProjectStore(private val storageDir: File) {
                         originalDurationMs = c.optLong("originalDurationMs", 10_000L),
                         trimStartMs = c.optLong("trimStartMs", 0L),
                         trimEndMs = c.optLong("trimEndMs", 10_000L),
+                        startOffsetMs = c.optLong("startOffsetMs", 0L),
+                        trackIndex = c.optInt("trackIndex", 0),
                         speed = c.optDouble("speed", 1.0).toFloat(),
                         rotationDegrees = c.optInt("rotationDegrees", 0),
+                        cropScale = c.optDouble("cropScale", 1.0).toFloat(),
+                        posX = c.optDouble("posX", 0.5).toFloat().coerceIn(-0.5f, 1.5f),
+                        posY = c.optDouble("posY", 0.5).toFloat().coerceIn(-0.5f, 1.5f),
+                        opacity = c.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+                        anchorX = c.optDouble("anchorX", 0.5).toFloat().coerceIn(0f, 1f),
+                        anchorY = c.optDouble("anchorY", 0.5).toFloat().coerceIn(0f, 1f),
+                        flipHorizontal = c.optBoolean("flipHorizontal", false),
+                        flipVertical = c.optBoolean("flipVertical", false),
+                        zIndex = c.optInt("zIndex", 0),
                         volume = c.optDouble("volume", 1.0).toFloat(),
                         muted = c.optBoolean("muted", false),
+                        locked = c.optBoolean("locked", false),
                         reversed = c.optBoolean("reversed", false),
+                        freezeFrameMs = if (c.has("freezeFrameMs")) c.optLong("freezeFrameMs") else null,
                         transition = runCatching { TransitionStyle.valueOf(c.optString("transition")) }
                             .getOrDefault(TransitionStyle.NONE),
+                        transitionDurationMs = c.optLong("transitionDurationMs", 450L).coerceIn(150L, 2000L),
+                        maskShape = runCatching { MaskShape.valueOf(c.optString("maskShape")) }
+                            .getOrDefault(MaskShape.NONE),
                         chromaKeyEnabled = c.optBoolean("chromaKeyEnabled", false),
-                        stabilizationNote = c.optBoolean("stabilizationNote", false)
+                        chromaKeyColorHex = c.optLong("chromaKeyColorHex", 0xFF00D146),
+                        chromaKeySimilarity = c.optDouble("chromaKeySimilarity", 0.28).toFloat(),
+                        chromaKeySmoothness = c.optDouble("chromaKeySmoothness", 0.12).toFloat(),
+                        reversedUri = c.optString("reversedUri").takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                        stabilizationNote = c.optBoolean("stabilizationNote", false),
+                        masks = LocalLayerJsonCodec.decodeMasks(c.optJSONArray("masks")),
+                        speedRamp = LocalLayerJsonCodec.decodeSpeedRamp(c.optJSONArray("speedRamp")),
+                        effects = LocalLayerJsonCodec.decodeEffects(c.optJSONArray("effects")),
+                        motionTrack = LocalLayerJsonCodec.decodeMotionTrack(c.optJSONObject("motionTrack"))
                     )
                 )
             }
@@ -555,7 +660,12 @@ class LocalProjectStore(private val storageDir: File) {
                         durationMs = a.optLong("durationMs", 8_000L),
                         trimStartMs = a.optLong("trimStartMs", 0L),
                         trimEndMs = a.optLong("trimEndMs", 8_000L),
+                        startOffsetMs = a.optLong("startOffsetMs", 0L),
+                        speed = a.optDouble("speed", 1.0).toFloat(),
                         volume = a.optDouble("volume", 0.9).toFloat(),
+                        muted = a.optBoolean("muted", false),
+                        locked = a.optBoolean("locked", false),
+                        trackIndex = a.optInt("trackIndex", 0),
                         fadeInMs = a.optLong("fadeInMs", 500L),
                         fadeOutMs = a.optLong("fadeOutMs", 500L),
                         isVoiceOver = a.optBoolean("isVoiceOver", false),
@@ -608,7 +718,10 @@ class LocalProjectStore(private val storageDir: File) {
             pipOverlayUri = o.optString("pipOverlayUri", ""),
             selectedSticker = o.optString("selectedSticker").takeIf { it.isNotBlank() },
             removeVideoAudio = o.optBoolean("removeVideoAudio", false),
-            exportSettings = exportSettings
+            exportSettings = exportSettings,
+            layers = LocalLayerJsonCodec.decodeLayers(o.optJSONArray("layers")),
+            tracksMeta = LocalLayerJsonCodec.decodeTracksMeta(o.optJSONObject("tracksMeta")),
+            customCanvas = LocalLayerJsonCodec.decodeCustomCanvas(o.optJSONObject("customCanvas"))
         )
     }
 }

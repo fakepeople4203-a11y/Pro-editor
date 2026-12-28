@@ -35,8 +35,8 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
@@ -230,7 +230,7 @@ fun PhotoEditorScreen(
             "ADJUST" to Pair("Grade", Icons.Default.Tune),
             "CROP" to Pair("Crop", Icons.Default.Crop),
             "TEXT" to Pair("Text", Icons.Default.TextFields),
-            "STICKERS" to Pair("Stickers", Icons.Default.Label),
+            "STICKERS" to Pair("Stickers", Icons.AutoMirrored.Filled.Label),
             "COLLAGE" to Pair("Collage", Icons.Default.GridView)
         )
         LazyRow(

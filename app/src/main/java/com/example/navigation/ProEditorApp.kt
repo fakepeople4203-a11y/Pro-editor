@@ -58,6 +58,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.example.core.PreviewQuality
 import com.example.core.StudioPreferences
 import com.example.core.friendlyFirestoreMessage
 import com.example.core.isUserAdmin
@@ -294,6 +298,24 @@ private fun ProEditorStudioShell(
 
     val watermarkPref by prefs.watermarkEnabled.collectAsStateWithLifecycle(initialValue = true)
     val autoSavePref by prefs.autoSaveEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val hapticsPref by prefs.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val previewQualityPref by prefs.previewQuality.collectAsStateWithLifecycle(initialValue = PreviewQuality.HIGH.id)
+    val snapGuidesPref by prefs.defaultSnapGuides.collectAsStateWithLifecycle(initialValue = true)
+    val defaultZoomPref by prefs.defaultTimelineZoom.collectAsStateWithLifecycle(initialValue = 1f)
+    val defaultResPref by prefs.defaultResolution.collectAsStateWithLifecycle(initialValue = "1080p")
+    val defaultFpsPref by prefs.defaultFps.collectAsStateWithLifecycle(initialValue = 30)
+    val defaultCodecPref by prefs.defaultVideoCodec.collectAsStateWithLifecycle(initialValue = "H264")
+    val defaultBitratePref by prefs.defaultVideoBitrateMbps.collectAsStateWithLifecycle(initialValue = 12)
+    val defaultAudioVolPref by prefs.defaultAudioVolume.collectAsStateWithLifecycle(initialValue = 1f)
+    val defaultAudioFadePref by prefs.defaultAudioFadeMs.collectAsStateWithLifecycle(initialValue = 400L)
+
+    val homeVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            editorVm.setProjectMode("VIDEO")
+            editorVm.importVideoUri(context, uri)
+            navController.navigate(ProRoutes.VIDEO_EDITOR)
+        }
+    }
 
     var authLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -329,8 +351,21 @@ private fun ProEditorStudioShell(
         authLoading = false
     }
 
-    LaunchedEffect(watermarkPref) {
-        editorVm.updateExportSettings(editorState.exportSettings.copy(includeCreatorWatermark = watermarkPref), context)
+    LaunchedEffect(watermarkPref, snapGuidesPref, defaultZoomPref, defaultResPref, defaultFpsPref, defaultCodecPref, defaultBitratePref) {
+        val resHeight = when (defaultResPref) {
+            "720p" -> 720
+            "4K" -> 2160
+            else -> 1080
+        }
+        editorVm.applyStudioPreferences(
+            snapGuides = snapGuidesPref,
+            timelineZoom = defaultZoomPref,
+            resolutionHeight = resHeight,
+            fps = defaultFpsPref,
+            videoCodec = defaultCodecPref,
+            videoBitrateMbps = defaultBitratePref,
+            watermarkEnabled = watermarkPref
+        )
     }
 
     LaunchedEffect(cloudToast) {
@@ -389,7 +424,9 @@ private fun ProEditorStudioShell(
         scope.launch {
             val record = editorVm.buildLocalProjectRecord()
             val saved = localProjectStore.saveOrUpdate(record)
+            localProjectStore.clearRecoverySnapshot()
             editorVm.assignProjectId(saved.id)
+            editorVm.markProjectSaved(saved.updatedAtMs, if (showToast) "Saved locally on device" else null)
 
             if (currentUser != null && repository != null) {
                 val cloudRes = repository.saveProject(
@@ -628,6 +665,9 @@ private fun ProEditorStudioShell(
                                     editorVm.setProjectMode("VIDEO")
                                     navController.navigate(ProRoutes.VIDEO_EDITOR)
                                 },
+                                onImportMedia = {
+                                    homeVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                },
                                 onOpenPhotoStudio = {
                                     editorVm.setProjectMode("PHOTO")
                                     navController.navigate(ProRoutes.PHOTO_EDITOR)
@@ -674,7 +714,10 @@ private fun ProEditorStudioShell(
                                         saveCurrentProject(false)
                                     }
                                     navController.navigate(ProRoutes.EXPORT)
-                                }
+                                },
+                                previewMaxDecodePx = PreviewQuality.fromId(previewQualityPref).maxDecodePx,
+                                defaultAudioVolume = defaultAudioVolPref,
+                                defaultAudioFadeMs = defaultAudioFadePref
                             )
                         }
 
@@ -873,6 +916,17 @@ private fun ProEditorStudioShell(
                                 isGuestMode = isGuestMode,
                                 watermarkEnabled = watermarkPref,
                                 autoSaveEnabled = autoSavePref,
+                                hapticsEnabled = hapticsPref,
+                                previewQualityId = previewQualityPref,
+                                defaultSnapGuides = snapGuidesPref,
+                                defaultTimelineZoom = defaultZoomPref,
+                                defaultAudioVolume = defaultAudioVolPref,
+                                defaultAudioFadeMs = defaultAudioFadePref,
+                                defaultResolution = defaultResPref,
+                                defaultFps = defaultFpsPref,
+                                defaultVideoCodec = defaultCodecPref,
+                                defaultVideoBitrateMbps = defaultBitratePref,
+                                localProjectCount = localProjects.size,
                                 authLoading = authLoading,
                                 authError = authError,
                                 firebaseConfigWarning = firebaseConfigWarning,
@@ -881,6 +935,23 @@ private fun ProEditorStudioShell(
                                     editorVm.updateExportSettings(editorState.exportSettings.copy(includeCreatorWatermark = enabled), context)
                                 },
                                 onToggleAutoSave = { enabled -> scope.launch { prefs.setAutoSaveEnabled(enabled) } },
+                                onToggleHaptics = { enabled -> scope.launch { prefs.setHapticsEnabled(enabled) } },
+                                onSelectPreviewQuality = { q -> scope.launch { prefs.setPreviewQuality(q) } },
+                                onToggleSnapGuides = { enabled ->
+                                    scope.launch { prefs.setDefaultSnapGuides(enabled) }
+                                    editorVm.setSnapGuidesEnabled(enabled)
+                                },
+                                onChangeTimelineZoom = { z ->
+                                    scope.launch { prefs.setDefaultTimelineZoom(z) }
+                                    editorVm.setTimelineZoom(z)
+                                },
+                                onChangeAudioVolume = { v -> scope.launch { prefs.setDefaultAudioVolume(v) } },
+                                onChangeAudioFadeMs = { ms -> scope.launch { prefs.setDefaultAudioFadeMs(ms) } },
+                                onChangeDefaultResolution = { res -> scope.launch { prefs.setDefaultResolution(res) } },
+                                onChangeDefaultFps = { fps -> scope.launch { prefs.setDefaultFps(fps) } },
+                                onChangeDefaultCodec = { codec -> scope.launch { prefs.setDefaultVideoCodec(codec) } },
+                                onChangeDefaultBitrateMbps = { mbps -> scope.launch { prefs.setDefaultVideoBitrateMbps(mbps) } },
+                                onCacheCleared = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                                 onSignInWithGoogle = triggerOptionalGoogleSignIn,
                                 onSignOut = handleSignOut,
                                 onOpenAboutCreator = { navController.navigate(ProRoutes.ABOUT_CREATOR) },

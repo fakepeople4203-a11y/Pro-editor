@@ -77,17 +77,21 @@ import com.example.model.CreativeTemplate
 import com.example.model.EditorProject
 import com.example.model.StudioConfig
 import com.example.model.UserProfile
+import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GradientActionButton
 import com.example.ui.components.ProEditorWordmark
 import com.example.ui.components.QuickToolTile
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioAsyncAsset
 import com.example.ui.components.StudioCard
 import com.example.ui.components.StudioTopBar
 import com.example.ui.components.YaseenEditsCreatorBadge
+import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CharcoalHigh
 import com.example.ui.theme.CharcoalOutline
+import com.example.ui.theme.CharcoalOutlineSubtle
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ErrorRose
 import com.example.ui.theme.GoldCreator
@@ -99,6 +103,12 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import com.example.viewmodel.CloudUiState
 import com.example.viewmodel.formatDuration
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeDashboardScreen(
@@ -109,6 +119,7 @@ fun HomeDashboardScreen(
     localProjects: List<LocalProjectRecord>,
     unreadNotifications: Int,
     onOpenVideoStudio: () -> Unit,
+    onImportMedia: () -> Unit = onOpenVideoStudio,
     onOpenPhotoStudio: () -> Unit,
     onOpenAiTools: () -> Unit,
     onOpenEffectsStore: () -> Unit,
@@ -170,14 +181,15 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Hero banner
+        // Hero Studio Card with Create Project, Import Media & Photo Studio actions
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(198.dp)
+                    .height(216.dp)
                     .clip(RoundedCornerShape(22.dp))
+                    .background(CharcoalElevated)
             ) {
                 StudioAsyncAsset(
                     resId = R.drawable.img_home_banner_1798289424328,
@@ -187,13 +199,13 @@ fun HomeDashboardScreen(
                 )
                 Box(
                     modifier = Modifier.fillMaxSize().background(
-                        Brush.horizontalGradient(
-                            listOf(ObsidianBlack.copy(0.92f), ObsidianBlack.copy(0.45f), Color.Transparent)
+                        Brush.verticalGradient(
+                            listOf(ObsidianBlack.copy(0.55f), ObsidianBlack.copy(0.84f), ObsidianBlack.copy(0.95f))
                         )
                     )
                 )
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(20.dp),
+                    modifier = Modifier.fillMaxSize().padding(18.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
@@ -202,31 +214,28 @@ fun HomeDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         YaseenEditsCreatorBadge(onClick = onOpenAboutCreator)
-                        Surface(shape = RoundedCornerShape(50), color = CharcoalHigh.copy(0.85f)) {
-                            Text(
-                                text = if (isGuestMode) "GUEST • LOCAL" else "${profile?.aiCredits ?: 25} AI CR",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SkyCyan,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                        StatusPill(
+                            label = if (isGuestMode) "GUEST • LOCAL" else "${profile?.aiCredits ?: 25} AI CR",
+                            accent = SkyCyan
+                        )
                     }
                     Column {
                         Text(
                             text = if (isGuestMode) {
-                                "Welcome, Creator"
+                                "Pro Studio Workspace"
                             } else {
                                 "Welcome, ${profile?.displayName?.substringBefore(" ") ?: "Creator"}"
                             },
                             style = MaterialTheme.typography.headlineLarge,
                             color = TextPrimary
                         )
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = studioConfig?.announcement
                                 ?: if (isGuestMode) {
-                                    "Full editing unlocked offline — projects save safely on device."
+                                    "Multi-track editing, grading, masks & MP4 export saved on device."
                                 } else {
-                                    "Real Media3 rendering, pro LUTs & Gemini AI tools."
+                                    "Multi-track editing, pro LUTs & cloud project sync."
                                 },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
@@ -234,37 +243,69 @@ fun HomeDashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientActionButton(
-                                text = "New Video",
+                                text = "New Project",
                                 icon = Icons.Default.Add,
                                 onClick = onOpenVideoStudio,
-                                modifier = Modifier.weight(1f).height(46.dp),
+                                modifier = Modifier.weight(1.15f).height(48.dp),
                                 testTag = "home_new_video_button"
                             )
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = CharcoalElevated.copy(0.92f),
+                                color = CharcoalElevated.copy(0.94f),
                                 border = BorderStroke(1.dp, SkyCyan.copy(0.55f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .testTag("home_import_media_button")
+                                    .clickable(onClick = onImportMedia)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.Upload, null, tint = SkyCyan, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Import", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CharcoalElevated.copy(0.94f),
+                                border = BorderStroke(1.dp, ElectricViolet.copy(0.55f)),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(48.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .testTag("home_new_photo_button")
                                     .clickable(onClick = onOpenPhotoStudio)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
                                 ) {
-                                    Icon(Icons.Default.PhotoCamera, null, tint = SkyCyan, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Photo Studio", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    Icon(Icons.Default.PhotoCamera, null, tint = ElectricViolet, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Photo", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1)
                                 }
                             }
                         }
                     }
                 }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val cloudCount = (projectsState as? CloudUiState.Success)?.data?.size ?: 0
+                HomeStatMiniCard("${localProjects.size}", "Local Drafts", SkyCyan, Modifier.weight(1f))
+                HomeStatMiniCard(if (isGuestMode) "OFFLINE" else "$cloudCount", if (isGuestMode) "Storage Mode" else "Cloud Synced", ElectricViolet, Modifier.weight(1f))
+                HomeStatMiniCard("M3", "Render Engine", SuccessEmerald, Modifier.weight(1f))
             }
         }
 
@@ -347,29 +388,19 @@ fun HomeDashboardScreen(
             if (recentLocal.isEmpty() && extraCloud.isEmpty()) {
                 if (projectsState is CloudUiState.Loading && !isGuestMode) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = ElectricViolet, modifier = Modifier.size(28.dp))
+                        CircularProgressIndicator(color = SkyCyan, modifier = Modifier.size(28.dp))
                     }
                 } else {
-                    StudioCard(
-                        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                        onClick = onOpenVideoStudio
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(ElectricViolet.copy(0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.MovieCreation, null, tint = ElectricViolet)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Start your first edit", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Import a clip or photo to save projects locally anytime.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                            Icon(Icons.Default.Add, null, tint = SkyCyan)
-                        }
-                    }
+                    EmptyStateCard(
+                        icon = Icons.Default.MovieCreation,
+                        title = "Start your first edit",
+                        subtitle = "Create a timeline project or import a video clip to save drafts locally on device.",
+                        actionLabel = "Create New Project",
+                        onActionClick = onOpenVideoStudio,
+                        accent = SkyCyan,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        testTag = "home_empty_projects_card"
+                    )
                 }
             } else {
                 Column(
@@ -379,6 +410,8 @@ fun HomeDashboardScreen(
                     recentLocal.forEach { rec ->
                         ProjectSummaryRow(
                             project = rec.toEditorProject(),
+                            updatedAtMs = rec.updatedAtMs,
+                            layerCount = rec.layers.size,
                             badgeLabel = if (rec.cloudProjectId != null) "Synced" else "Local",
                             badgeColor = if (rec.cloudProjectId != null) SuccessEmerald else SkyCyan,
                             onOpen = { onOpenLocalProject(rec) }
@@ -499,9 +532,45 @@ private fun TemplatePreviewCard(template: CreativeTemplate, onClick: () -> Unit)
 }
 
 @Composable
+private fun HomeStatMiniCard(
+    value: String,
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = CharcoalBase,
+        border = BorderStroke(1.dp, CharcoalOutlineSubtle)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(value, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun formatUpdatedTimestamp(ms: Long?): String? {
+    if (ms == null || ms <= 0L) return null
+    val diffMin = ((System.currentTimeMillis() - ms) / 60_000L).coerceAtLeast(0L)
+    return when {
+        diffMin < 1 -> "Just now"
+        diffMin < 60 -> "${diffMin}m ago"
+        diffMin < 60 * 24 -> "${diffMin / 60}h ago"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(ms))
+    }
+}
+
+@Composable
 private fun ProjectSummaryRow(
     project: EditorProject,
     onOpen: () -> Unit,
+    updatedAtMs: Long? = null,
+    layerCount: Int = 0,
     badgeLabel: String? = null,
     badgeColor: Color = SkyCyan,
     onRename: (() -> Unit)? = null,
@@ -517,15 +586,35 @@ private fun ProjectSummaryRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val isPhoto = project.projectType == "PHOTO"
                 val accent = if (isPhoto) SkyCyan else ElectricViolet
+                // Rich aspect-aware thumbnail tile
                 Box(
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(0.16f)),
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier
+                        .size(width = 74.dp, height = 56.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accent.copy(alpha = 0.28f), CharcoalHigh)
+                            )
+                        )
                 ) {
                     Icon(
                         if (isPhoto) Icons.Default.PhotoCamera else Icons.Default.MovieCreation,
                         contentDescription = project.projectType,
-                        tint = accent
+                        tint = TextPrimary.copy(alpha = 0.9f),
+                        modifier = Modifier.align(Alignment.Center).size(22.dp)
                     )
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = ObsidianBlack.copy(0.78f),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                    ) {
+                        Text(
+                            text = if (isPhoto) project.aspectRatio else formatDuration(project.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -539,23 +628,23 @@ private fun ProjectSummaryRow(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (badgeLabel != null) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = badgeColor.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                            StatusPill(label = badgeLabel, accent = badgeColor)
                         }
                     }
+                    Spacer(Modifier.height(2.dp))
+                    val timeStr = formatUpdatedTimestamp(updatedAtMs)
+                    val metaParts = buildList {
+                        add(project.aspectRatio)
+                        add("${project.clipCount} clips")
+                        if (layerCount > 0) add("${layerCount}L")
+                        if (timeStr != null) add(timeStr)
+                    }.joinToString(" • ")
                     Text(
-                        "${project.projectType} • ${project.aspectRatio} • ${formatDuration(project.durationMs)} • ${project.clipCount} clips",
+                        metaParts,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(project.adjustmentsSummary, style = MaterialTheme.typography.bodySmall, color = TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -676,6 +765,8 @@ fun MyProjectsScreen(
                     items(localProjects, key = { it.id }) { rec ->
                         ProjectSummaryRow(
                             project = rec.toEditorProject(),
+                            updatedAtMs = rec.updatedAtMs,
+                            layerCount = rec.layers.size,
                             badgeLabel = if (rec.cloudProjectId != null) "Synced" else "Local",
                             badgeColor = if (rec.cloudProjectId != null) SuccessEmerald else SkyCyan,
                             onOpen = { onOpenLocalProject(rec) },

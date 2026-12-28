@@ -156,6 +156,8 @@ object PhotoProcessingEngine {
         }
         val destRect = RectF(0f, 0f, outW.toFloat(), outH.toFloat())
         canvas.drawBitmap(cropped, null, destRect, paint)
+        if (cropped !== oriented && cropped !== source && !cropped.isRecycled) cropped.recycle()
+        if (oriented !== source && !oriented.isRecycled) oriented.recycle()
 
         // 4. Blur pass if requested
         var working = output
@@ -164,12 +166,23 @@ object PhotoProcessingEngine {
             val smallW = (working.width * scaleDown).roundToInt().coerceAtLeast(4)
             val smallH = (working.height * scaleDown).roundToInt().coerceAtLeast(4)
             val small = Bitmap.createScaledBitmap(working, smallW, smallH, true)
-            working = Bitmap.createScaledBitmap(small, outW, outH, true)
+            val blurred = Bitmap.createScaledBitmap(small, outW, outH, true)
+            if (small !== blurred && small !== working && !small.isRecycled) small.recycle()
+            if (blurred !== working && !working.isRecycled) working.recycle()
+            working = blurred
         }
 
         // 5. Simple unsharp sharpen pass if requested
         if (grade.sharpen > 0.1f && working.width <= 1920) {
-            working = applyFastSharpen(working, grade.sharpen.coerceIn(0f, 1f))
+            val sharpened = applyFastSharpen(working, grade.sharpen.coerceIn(0f, 1f))
+            if (sharpened !== working && !working.isRecycled) working.recycle()
+            working = sharpened
+        }
+
+        if (!working.isMutable) {
+            val mutableCopy = working.copy(Bitmap.Config.ARGB_8888, true)
+            if (mutableCopy !== working && !working.isRecycled) working.recycle()
+            working = mutableCopy
         }
 
         val finalCanvas = Canvas(working)
@@ -340,6 +353,7 @@ object PhotoProcessingEngine {
             TextScriptFont.MONO -> R.font.jetbrains_mono
             TextScriptFont.URDU -> R.font.noto_nastaliq_urdu
             TextScriptFont.ARABIC -> R.font.cairo
+            TextScriptFont.CUSTOM -> R.font.space_grotesk
         }
         val tf = try {
             ResourcesCompat.getFont(context, fontRes) ?: Typeface.DEFAULT_BOLD
@@ -424,7 +438,9 @@ object PhotoProcessingEngine {
             out[y * w] = pixels[y * w]
             out[y * w + (w - 1)] = pixels[y * w + (w - 1)]
         }
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(out, 0, w, 0, 0, w, h)
+        }
     }
 
     suspend fun exportBitmapToFileAndGallery(

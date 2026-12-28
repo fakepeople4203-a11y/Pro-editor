@@ -67,9 +67,11 @@ import com.example.model.ExportSettings
 import com.example.model.ExportUiState
 import com.example.ui.components.EditorSliderRow
 import com.example.ui.components.GradientActionButton
+import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioCard
 import com.example.ui.components.StudioTopBar
 import com.example.ui.theme.CharcoalElevated
+import com.example.ui.theme.CharcoalHigh
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ErrorRose
 import com.example.ui.theme.GoldCreator
@@ -84,6 +86,7 @@ import com.example.viewmodel.AiTextUiState
 import com.example.viewmodel.AiToolsViewModel
 import com.example.viewmodel.EditorStudioUiState
 import com.example.viewmodel.EditorViewModel
+import com.example.viewmodel.formatDuration
 import java.io.File
 
 @Composable
@@ -388,7 +391,7 @@ fun ExportScreen(
     Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
         StudioTopBar(
             title = "Export Engine",
-            subtitle = "Real Media3 MP4 & High-Res PNG/JPEG rendering",
+            subtitle = "${state.customCanvas.label(state.aspectRatio)} • ${state.layers.count { it.visible }} layers • ${state.layers.sumOf { it.keyframes.size }} KF",
             onBack = onBack
         )
 
@@ -397,6 +400,38 @@ fun ExportScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.weight(1f).navigationBarsPadding()
         ) {
+            item {
+                val durationSec = (state.totalDurationMs.coerceAtLeast(1000L)) / 1000.0
+                val estSizeMb = ((settings.videoBitrateMbps + settings.audioBitrateKbps / 1000.0) * durationSec) / 8.0
+                val codecLabel = if (settings.videoCodec == "H265") "HEVC" else "H.264"
+                StudioCard(modifier = Modifier.fillMaxWidth(), borderColor = SkyCyan.copy(alpha = 0.35f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(state.projectTitle, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text(
+                                if (settings.format == "MP4") {
+                                    "${settings.resolutionHeight}p • ${settings.fps} FPS • $codecLabel • ${formatDuration(state.totalDurationMs)}"
+                                } else {
+                                    "${settings.format} Image • ${settings.resolutionHeight}p • ${settings.qualityPercent}% quality"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SkyCyan
+                            )
+                        }
+                        if (settings.format == "MP4") {
+                            StatusPill(
+                                label = "~${"%.1f".format(estSizeMb.coerceAtLeast(0.1))} MB",
+                                accent = ElectricViolet,
+                                testTag = "export_estimated_size_pill"
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 StudioCard(modifier = Modifier.fillMaxWidth()) {
                     Text("Output Format", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
@@ -436,6 +471,49 @@ fun ExportScreen(
                                     selected = settings.fps == fps,
                                     onClick = { editorViewModel.updateExportSettings(settings.copy(fps = fps)) },
                                     label = { Text("$fps FPS") }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        val hevcSupported = remember { com.example.engine.ExportCodecSupport.isHevcEncodingSupported() }
+                        Text("Video Codec", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = settings.videoCodec != "H265",
+                                onClick = { editorViewModel.updateExportSettings(settings.copy(videoCodec = "H264")) },
+                                label = { Text("H.264 (AVC)") },
+                                modifier = Modifier.testTag("export_codec_h264")
+                            )
+                            FilterChip(
+                                selected = settings.videoCodec == "H265",
+                                enabled = hevcSupported,
+                                onClick = { editorViewModel.updateExportSettings(settings.copy(videoCodec = "H265")) },
+                                label = { Text(if (hevcSupported) "H.265 (HEVC)" else "H.265 (Unsupported)") },
+                                modifier = Modifier.testTag("export_codec_h265")
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        EditorSliderRow(
+                            label = "Video Bitrate",
+                            value = settings.videoBitrateMbps.toFloat().coerceIn(2f, 30f),
+                            valueRange = 2f..30f,
+                            valueLabel = "${settings.videoBitrateMbps} Mbps",
+                            onValueChange = { editorViewModel.updateExportSettings(settings.copy(videoBitrateMbps = it.toInt())) }
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("Audio Quality (Target)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(64, 96, 128, 192, 256)) { kbps ->
+                                FilterChip(
+                                    selected = settings.audioBitrateKbps == kbps,
+                                    onClick = { editorViewModel.updateExportSettings(settings.copy(audioBitrateKbps = kbps)) },
+                                    label = { Text("${kbps} kbps") },
+                                    modifier = Modifier.testTag("export_audio_kbps_$kbps")
                                 )
                             }
                         }

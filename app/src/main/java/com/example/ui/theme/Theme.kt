@@ -8,13 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val ProEditorDarkColorScheme = darkColorScheme(
-    primary = ElectricViolet,
-    onPrimary = TextPrimary,
-    primaryContainer = ElectricVioletContainer,
+    primary = SkyCyan,
+    onPrimary = ObsidianBlack,
+    primaryContainer = SkyCyanContainer,
     onPrimaryContainer = TextPrimary,
-    secondary = SkyCyan,
-    onSecondary = ObsidianBlack,
-    secondaryContainer = SkyCyanContainer,
+    secondary = ElectricViolet,
+    onSecondary = TextPrimary,
+    secondaryContainer = ElectricVioletContainer,
     onSecondaryContainer = TextPrimary,
     tertiary = IndigoAccent,
     onTertiary = TextPrimary,
