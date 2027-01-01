@@ -21,8 +21,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +35,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 const val ADMIN_EMAIL = "arainbrandarainbrand152@gmail.com"
-const val CREATOR_NAME = "Yaseen Edits"
+const val CREATOR_NAME = "Yaseen EditX"
 private const val AUTH_TAG = "ProEditorAuth"
 
 fun isUserAdmin(user: FirebaseUser?): Boolean {
@@ -451,3 +453,231 @@ fun signOutUser(
         }
     }
 }
+
+/**
+ * Supported federated authentication providers backed by real Firebase Authentication.
+ * No private OAuth client secrets are ever stored in client code.
+ */
+enum class SocialAuthProvider(
+    val providerId: String,
+    val displayName: String,
+    val consoleRequirement: String,
+    val scopes: List<String> = emptyList()
+) {
+    GOOGLE(
+        providerId = "google.com",
+        displayName = "Google",
+        consoleRequirement = "Enable Google in Firebase Console > Authentication > Sign-in method and register release/debug SHA-1 & SHA-256 fingerprints."
+    ),
+    APPLE(
+        providerId = "apple.com",
+        displayName = "Apple",
+        consoleRequirement = "Enable Apple in Firebase Console using your Apple Developer Services ID, Team ID, Key ID, and redirect URL https://gen-lang-client-0688169533.firebaseapp.com/__/auth/handler.",
+        scopes = listOf("email", "name")
+    ),
+    FACEBOOK(
+        providerId = "facebook.com",
+        displayName = "Facebook",
+        consoleRequirement = "Enable Facebook in Firebase Console with your Meta App ID & App Secret (server-side in Firebase Console only) and add redirect URI https://gen-lang-client-0688169533.firebaseapp.com/__/auth/handler.",
+        scopes = listOf("email", "public_profile")
+    ),
+    MICROSOFT(
+        providerId = "microsoft.com",
+        displayName = "Microsoft",
+        consoleRequirement = "Enable Microsoft in Firebase Console with your Azure Entra App (Client) ID & secret (server-side in Firebase Console only) and add redirect URI https://gen-lang-client-0688169533.firebaseapp.com/__/auth/handler.",
+        scopes = listOf("openid", "email", "profile")
+    );
+
+    companion object {
+        fun fromProviderId(id: String): SocialAuthProvider? =
+            entries.firstOrNull { it.providerId.equals(id, ignoreCase = true) }
+    }
+}
+
+fun getLinkedProviderIds(user: FirebaseUser?): Set<String> {
+    if (user == null) return emptySet()
+    return user.providerData
+        .mapNotNull { it.providerId.takeIf { id -> id.isNotBlank() && id != "firebase" } }
+        .toSet()
+}
+
+fun providerDisplayLabel(providerId: String): String {
+    return SocialAuthProvider.fromProviderId(providerId)?.displayName ?: providerId
+}
+
+internal fun formatProviderAuthError(
+    provider: SocialAuthProvider,
+    errorCode: String?,
+    rawMessage: String?,
+    isCollision: Boolean = false
+): String {
+    val msg = rawMessage?.takeIf { it.isNotBlank() } ?: "No error details returned."
+    val codeLower = errorCode.orEmpty().lowercase()
+    val msgLower = msg.lowercase()
+    return when {
+        isCollision || codeLower.contains("account_exists_with_different_credential") || codeLower.contains("credential_already_in_use") ->
+            "An account with this email already exists using another sign-in provider. Sign in with your original provider first, then link ${provider.displayName} from your Profile."
+        codeLower.contains("operation_not_allowed") || msgLower.contains("given sign-in provider is disabled") || msgLower.contains("operation is not allowed") ->
+            "${provider.displayName} Sign-In is not enabled yet for this Firebase project.\nSetup required: ${provider.consoleRequirement}"
+        codeLower.contains("web_context_canceled") || codeLower.contains("web_context_already_presented") || msgLower.contains("canceled") || msgLower.contains("cancelled") ->
+            "${provider.displayName} Sign-In was cancelled before finishing."
+        codeLower.contains("user_token_expired") || codeLower.contains("requires_recent_login") ->
+            "Your session expired. Please sign in again with ${provider.displayName} to continue."
+        codeLower.contains("network") || msgLower.contains("network") ->
+            "Network error while contacting ${provider.displayName}. Check your internet connection and retry."
+        codeLower.contains("internal_error") || msgLower.contains("redirect_uri") ->
+            "${provider.displayName} OAuth configuration is incomplete.\nSetup required: ${provider.consoleRequirement}"
+        else -> {
+            val codeTag = if (!errorCode.isNullOrBlank()) " [$errorCode]" else ""
+            "${provider.displayName} Sign-In failed$codeTag: $msg"
+        }
+    }
+}
+
+private fun formatProviderThrowable(provider: SocialAuthProvider, error: Throwable): String {
+    val code = (error as? FirebaseAuthException)?.errorCode
+    val isCollision = error is FirebaseAuthUserCollisionException
+    return formatProviderAuthError(
+        provider = provider,
+        errorCode = code,
+        rawMessage = error.localizedMessage ?: error.message,
+        isCollision = isCollision
+    )
+}
+
+private fun buildOAuthProvider(provider: SocialAuthProvider): OAuthProvider {
+    require(provider != SocialAuthProvider.GOOGLE) { "Use Credential Manager for Google Sign-In." }
+    return OAuthProvider.newBuilder(provider.providerId).apply {
+        if (provider.scopes.isNotEmpty()) {
+            scopes = provider.scopes
+        }
+        if (provider == SocialAuthProvider.MICROSOFT) {
+            addCustomParameter("prompt", "select_account")
+        }
+    }.build()
+}
+
+/**
+ * Checks whether Firebase has a pending web OAuth sign-in result after process/Activity recreation.
+ */
+fun checkPendingOAuthResult(
+    context: Context,
+    onAuthSuccess: (FirebaseUser) -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    if (!isFirebaseInitialized(context)) return
+    val pending = runCatching { Firebase.auth.pendingAuthResult }.getOrNull() ?: return
+    pending
+        .addOnSuccessListener { result ->
+            result.user?.let(onAuthSuccess)
+        }
+        .addOnFailureListener { error ->
+            val msg = when {
+                error is FirebaseAuthUserCollisionException ->
+                    "An account already exists with this email under a different provider. Sign in with your original provider and link accounts in Profile."
+                error is FirebaseAuthException ->
+                    "Sign-in could not be completed [${error.errorCode}]: ${error.localizedMessage ?: error.message.orEmpty()}"
+                else -> error.localizedMessage ?: "Pending sign-in could not be completed."
+            }
+            Log.e(AUTH_TAG, "[oauth_pending] $msg", error)
+            onAuthError(msg)
+        }
+}
+
+/**
+ * Starts a genuine federated OAuth sign-in flow for Apple, Facebook, or Microsoft using
+ * Firebase Auth's built-in [OAuthProvider] (zero client secrets stored in app code).
+ */
+fun signInWithOAuthProvider(
+    context: Context,
+    provider: SocialAuthProvider,
+    onAuthSuccess: (FirebaseUser) -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit = {}
+) {
+    val activity = context.findActivity() ?: run {
+        onAuthError("Unable to launch ${provider.displayName} Sign-In without an Activity context.")
+        return
+    }
+    if (provider == SocialAuthProvider.GOOGLE) {
+        onAuthError("Use Google Sign-In button for Google accounts.")
+        return
+    }
+    if (!isFirebaseInitialized(context)) {
+        onAuthError("Firebase is not initialized for package ${context.packageName}. Check app/google-services.json.")
+        return
+    }
+
+    try {
+        val oauthProvider = buildOAuthProvider(provider)
+        Log.d(AUTH_TAG, "[oauth_sign_in] Starting ${provider.providerId} flow.")
+        Firebase.auth
+            .startActivityForSignInWithProvider(activity, oauthProvider)
+            .addOnSuccessListener { result ->
+                val user = result.user ?: Firebase.auth.currentUser
+                if (user != null) {
+                    Log.i(AUTH_TAG, "[oauth_sign_in] Success (${provider.providerId}): uid=${user.uid}")
+                    onAuthSuccess(user)
+                } else {
+                    onAuthError("${provider.displayName} Sign-In completed, but no user session was returned.")
+                }
+            }
+            .addOnFailureListener { error ->
+                val code = (error as? FirebaseAuthException)?.errorCode.orEmpty()
+                if (code.equals("ERROR_WEB_CONTEXT_CANCELED", ignoreCase = true) ||
+                    error.message?.contains("cancel", ignoreCase = true) == true
+                ) {
+                    Log.d(AUTH_TAG, "[oauth_sign_in] Cancelled (${provider.providerId}): ${error.message}")
+                    onAuthCancelled()
+                } else {
+                    val formatted = formatProviderThrowable(provider, error)
+                    Log.e(AUTH_TAG, "[oauth_sign_in] $formatted", error)
+                    onAuthError(formatted)
+                }
+            }
+    } catch (e: Exception) {
+        val formatted = formatProviderThrowable(provider, e)
+        Log.e(AUTH_TAG, "[oauth_sign_in] Launch error: $formatted", e)
+        onAuthError(formatted)
+    }
+}
+
+/**
+ * Links an additional federated provider (Apple, Facebook, or Microsoft) to the currently signed-in account.
+ */
+fun linkOAuthProvider(
+    context: Context,
+    provider: SocialAuthProvider,
+    onLinkSuccess: (FirebaseUser) -> Unit,
+    onLinkError: (String) -> Unit
+) {
+    val activity = context.findActivity() ?: run {
+        onLinkError("Unable to link ${provider.displayName} without an Activity context.")
+        return
+    }
+    if (provider == SocialAuthProvider.GOOGLE) {
+        onLinkError("Google accounts can be linked during sign-in via your primary Google account.")
+        return
+    }
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: run {
+        onLinkError("Sign in first before linking ${provider.displayName}.")
+        return
+    }
+    try {
+        val oauthProvider = buildOAuthProvider(provider)
+        currentUser
+            .startActivityForLinkWithProvider(activity, oauthProvider)
+            .addOnSuccessListener { result ->
+                val updated = result.user ?: currentUser
+                onLinkSuccess(updated)
+            }
+            .addOnFailureListener { error ->
+                val formatted = formatProviderThrowable(provider, error)
+                Log.e(AUTH_TAG, "[oauth_link] $formatted", error)
+                onLinkError(formatted)
+            }
+    } catch (e: Exception) {
+        onLinkError(formatProviderThrowable(provider, e))
+    }
+}
+

@@ -70,7 +70,7 @@ class ProEditorRepository(private val db: FirebaseFirestore) {
                     "userId" to uid,
                     "displayName" to safeName,
                     "handle" to safeHandle,
-                    "bio" to "Creating cinematic edits with Pro Editor by Yaseen Edits.",
+                    "bio" to "Creating cinematic edits with Pro Editor by Yaseen EditX.",
                     "membershipTier" to "FREE",
                     "aiCredits" to 25L,
                     "followersCount" to 0L,
@@ -613,7 +613,7 @@ class ProEditorRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "announcement" to announcement.trim().take(300),
                     "featuredTemplateTitle" to featuredTitle.trim().take(100),
-                    "creatorWatermarkText" to watermarkText.trim().ifBlank { "Yaseen Edits" }.take(60),
+                    "creatorWatermarkText" to watermarkText.trim().ifBlank { "Yaseen EditX" }.take(60),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

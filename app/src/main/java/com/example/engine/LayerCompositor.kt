@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
@@ -24,6 +25,7 @@ import com.example.model.MaskShape
 import com.example.model.ShapeKind
 import com.example.model.StudioLayer
 import com.example.model.StudioTextAlign
+import com.example.model.TextDirectionMode
 import com.example.model.TextScriptFont
 import com.example.model.TransitionStyle
 import java.io.File
@@ -37,10 +39,30 @@ object LayerCompositor {
         val result = mutableMapOf<String, Bitmap>()
         layers.forEach { layer ->
             val uri = layer.imageUri
-            if (uri != null && (layer.type == LayerType.IMAGE || layer.type == LayerType.VIDEO_PIP)) {
-                val bmp = PhotoProcessingEngine.loadBitmapSafely(context, uri, maxDim)
-                if (bmp != null) {
-                    result[layer.id] = bmp
+            if (uri != null) {
+                when (layer.type) {
+                    LayerType.IMAGE, LayerType.VIDEO_PIP -> {
+                        val bmp = PhotoProcessingEngine.loadBitmapSafely(context, uri, maxDim)
+                        if (bmp != null) {
+                            result[layer.id] = bmp
+                        }
+                    }
+                    LayerType.STICKER -> {
+                        val path = uri.path
+                        val file = if (!path.isNullOrBlank()) File(path) else null
+                        val bmp = if (file != null && file.exists()) {
+                            val ext = file.extension.lowercase()
+                            val fmt = com.example.data.EmojiAssetFormat.fromExtension(ext)
+                                ?: com.example.data.EmojiAssetFormat.PNG
+                            CustomEmojiRenderer.decodeFileBitmap(file, fmt, 0L, minOf(maxDim, 320), label = layer.name)
+                        } else {
+                            PhotoProcessingEngine.loadBitmapSafely(context, uri, minOf(maxDim, 320))
+                        }
+                        if (bmp != null) {
+                            result[layer.id] = bmp
+                        }
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -65,7 +87,7 @@ object LayerCompositor {
             val eval = KeyframeEngine.evaluateLayerAt(layer, timeMs)
             if (eval.opacity <= 0.01f) return@forEach
 
-            val cx = width * eval.posX
+            val cx = width * (eval.posX + eval.extraTranslateXFraction)
             val cy = height * (eval.posY + eval.extraTranslateYFraction)
             val pivotOffsetX = (layer.anchorX.coerceIn(0f, 1f) - 0.5f) * width * 0.25f
             val pivotOffsetY = (layer.anchorY.coerceIn(0f, 1f) - 0.5f) * height * 0.25f
@@ -90,8 +112,17 @@ object LayerCompositor {
             }
 
             when (layer.type) {
-                LayerType.TEXT -> drawTextLayer(context, canvas, layer, eval.typewriterVisibleChars, width, height)
-                LayerType.STICKER -> drawStickerLayer(canvas, layer, width, height)
+                LayerType.TEXT -> drawTextLayer(
+                    context = context,
+                    canvas = canvas,
+                    layer = layer,
+                    visibleChars = eval.typewriterVisibleChars,
+                    glowPulseFactor = eval.glowPulseFactor,
+                    canvasW = width,
+                    canvasH = height,
+                    timeMs = timeMs
+                )
+                LayerType.STICKER -> drawStickerLayer(canvas, layer, layerBitmaps[layer.id], width, height, timeMs)
                 LayerType.SHAPE -> drawShapeLayer(canvas, layer, width, height)
                 LayerType.IMAGE, LayerType.VIDEO_PIP -> {
                     val bmp = layerBitmaps[layer.id]
@@ -120,7 +151,7 @@ object LayerCompositor {
         }
 
         if (includeWatermark) {
-            PhotoProcessingEngine.drawCreatorWatermark(canvas, width, height, "Yaseen Edits • PRO EDITOR")
+            PhotoProcessingEngine.drawCreatorWatermark(canvas, width, height, "Yaseen EditX • PRO EDITOR")
         }
     }
 
@@ -153,11 +184,11 @@ object LayerCompositor {
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
             TransitionStyle.WHIP_PAN -> {
-                paint.color = Color.argb((strength * 150).toInt(), 139, 107, 255)
+                paint.color = Color.argb((strength * 150).toInt(), 41, 39, 37)
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
             TransitionStyle.ZOOM_IN -> {
-                paint.color = Color.argb((strength * 120).toInt(), 56, 189, 248)
+                paint.color = Color.argb((strength * 110).toInt(), 167, 139, 250)
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
             TransitionStyle.NONE -> Unit
@@ -169,39 +200,77 @@ object LayerCompositor {
         canvas: Canvas,
         layer: StudioLayer,
         visibleChars: Int?,
+        glowPulseFactor: Float,
         canvasW: Int,
-        canvasH: Int
+        canvasH: Int,
+        timeMs: Long = 0L
     ) {
         val rawText = layer.text.ifBlank { layer.name }
         val text = if (visibleChars != null) rawText.take(visibleChars) else rawText
         if (text.isEmpty()) return
 
-        val tf = resolveTypeface(context, layer.font, layer.customFontPath, layer.fontWeightBold)
+        val resolvedRtl = FontFileValidator.resolveIsRtl(rawText, layer.textDirection, layer.isRtl)
+        val hasArabicScript = FontFileValidator.containsArabicOrUrdu(rawText)
+        val tf = resolveTypeface(
+            context = context,
+            font = layer.font,
+            customPath = layer.customFontPath,
+            bold = layer.fontWeightBold,
+            textHint = rawText
+        )
         val textSizePx = (canvasW * (layer.fontSizeSp / 320f)).coerceIn(18f, 220f)
-        val maxTextW = (canvasW * 0.86f).toInt().coerceAtLeast(100)
+        val maxTextW = (canvasW * 0.88f).toInt().coerceAtLeast(100)
+        val scaleFactor = canvasW / 360f
+        val safeSpacing = FontFileValidator.safeLetterSpacing(rawText, layer.letterSpacingEm, resolvedRtl)
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = tf
             textSize = textSizePx
-            letterSpacing = layer.letterSpacingEm.coerceIn(-0.05f, 0.5f)
+            letterSpacing = safeSpacing
+            val shadowAlpha = (layer.shadowOpacity.coerceIn(0f, 1f) * 255f).toInt()
+            val blurPx = (layer.shadowBlurRadius.coerceIn(0f, 40f) * scaleFactor * 0.55f).coerceAtLeast(1f)
+            val offsetYPx = layer.shadowOffsetY * scaleFactor * 0.55f
             if (layer.glowEnabled) {
-                setShadowLayer(textSizePx * 0.45f, 0f, 0f, layer.colorHex.toInt())
-            } else if (layer.shadowEnabled) {
-                setShadowLayer(12f, 0f, 5f, Color.argb(195, 0, 0, 0))
+                setShadowLayer(
+                    (blurPx * 1.8f * glowPulseFactor).coerceAtLeast(1f),
+                    0f,
+                    0f,
+                    layer.colorHex.toInt()
+                )
+            } else if (layer.shadowEnabled && shadowAlpha > 0) {
+                setShadowLayer(blurPx, 0f, offsetYPx, Color.argb(shadowAlpha, 0, 0, 0))
             }
         }
 
         val align = when (layer.textAlign) {
-            StudioTextAlign.START -> Layout.Alignment.ALIGN_NORMAL
+            StudioTextAlign.START -> if (resolvedRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
             StudioTextAlign.CENTER -> Layout.Alignment.ALIGN_CENTER
-            StudioTextAlign.END -> Layout.Alignment.ALIGN_OPPOSITE
+            StudioTextAlign.END -> if (resolvedRtl) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
+        }
+        val textDir = when (layer.textDirection) {
+            TextDirectionMode.RTL -> TextDirectionHeuristics.RTL
+            TextDirectionMode.LTR -> TextDirectionHeuristics.LTR
+            TextDirectionMode.AUTO -> if (hasArabicScript || layer.isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
         }
 
+        val lineMult = if (hasArabicScript && layer.font == TextScriptFont.URDU) {
+            maxOf(layer.lineHeightMultiplier, 1.45f).coerceIn(0.8f, 2.5f)
+        } else {
+            layer.lineHeightMultiplier.coerceIn(0.8f, 2.5f)
+        }
+
+        val styledText = CustomEmojiRenderer.buildStyledCharSequence(
+            rawText = text,
+            textSizePx = textSizePx,
+            timeMs = timeMs,
+            emojiStyle = layer.emojiStyle
+        )
         val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, paint, maxTextW)
+            .obtain(styledText, 0, styledText.length, paint, maxTextW)
             .setAlignment(align)
-            .setLineSpacing(0f, layer.lineHeightMultiplier.coerceIn(0.8f, 2.2f))
-            .setIncludePad(false)
+            .setTextDirection(textDir)
+            .setLineSpacing(0f, lineMult)
+            .setIncludePad(hasArabicScript)
             .build()
 
         var maxLineW = 0f
@@ -215,29 +284,39 @@ object LayerCompositor {
 
         if (layer.backgroundPill) {
             val padX = textSizePx * 0.55f
-            val padY = textSizePx * 0.28f
-            val bgLeft = (maxTextW - maxLineW) / 2f - padX
-            val bgRight = (maxTextW + maxLineW) / 2f + padX
+            val padY = textSizePx * 0.30f
+            val bgLeft = when (layer.textAlign) {
+                StudioTextAlign.START -> -padX
+                StudioTextAlign.END -> (maxTextW - maxLineW) - padX
+                StudioTextAlign.CENTER -> (maxTextW - maxLineW) / 2f - padX
+            }
+            val bgRight = bgLeft + maxLineW + padX * 2f
             val bgRect = RectF(bgLeft, -padY, bgRight, contentH + padY)
+            val baseColor = layer.backgroundColorHex.toInt()
             val bgAlpha = (layer.backgroundOpacity.coerceIn(0f, 1f) * 255f).toInt()
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(bgAlpha, 10, 12, 20)
+                color = Color.argb(bgAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
             }
-            canvas.drawRoundRect(bgRect, layer.cornerRadiusDp * (canvasW / 360f), layer.cornerRadiusDp * (canvasW / 360f), pillPaint)
+            val rad = layer.cornerRadiusDp * scaleFactor
+            canvas.drawRoundRect(bgRect, rad, rad, pillPaint)
         }
 
         if (layer.outlineEnabled) {
             val strokePaint = TextPaint(paint).apply {
+                clearShadowLayer()
                 style = Paint.Style.STROKE
-                strokeWidth = (if (layer.strokeWidthDp > 0f) layer.strokeWidthDp else 2.5f) * (canvasW / 360f)
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = (if (layer.strokeWidthDp > 0f) layer.strokeWidthDp else 2.5f) * scaleFactor
                 color = layer.strokeColorHex.toInt()
                 shader = null
             }
             val strokeLayout = StaticLayout.Builder
-                .obtain(text, 0, text.length, strokePaint, maxTextW)
+                .obtain(styledText, 0, styledText.length, strokePaint, maxTextW)
                 .setAlignment(align)
-                .setLineSpacing(0f, layer.lineHeightMultiplier.coerceIn(0.8f, 2.2f))
-                .setIncludePad(false)
+                .setTextDirection(textDir)
+                .setLineSpacing(0f, lineMult)
+                .setIncludePad(hasArabicScript)
                 .build()
             strokeLayout.draw(canvas)
         }
@@ -257,7 +336,37 @@ object LayerCompositor {
         canvas.restore()
     }
 
-    private fun drawStickerLayer(canvas: Canvas, layer: StudioLayer, canvasW: Int, canvasH: Int) {
+    private fun drawStickerLayer(
+        canvas: Canvas,
+        layer: StudioLayer,
+        preloadedBitmap: Bitmap?,
+        canvasW: Int,
+        canvasH: Int,
+        timeMs: Long
+    ) {
+        val uriPath = layer.imageUri?.path
+        val dynamicEmojiBmp = if (!uriPath.isNullOrBlank()) {
+            val file = File(uriPath)
+            val ext = file.extension.lowercase()
+            if (file.exists() && (ext == "gif" || ext == "json" || ext == "lottie")) {
+                val fmt = com.example.data.EmojiAssetFormat.fromExtension(ext)
+                if (fmt != null) {
+                    CustomEmojiRenderer.decodeFileBitmap(file, fmt, timeMs, 256, label = layer.name)
+                } else null
+            } else null
+        } else null
+        val customBmp = dynamicEmojiBmp ?: preloadedBitmap
+        if (customBmp != null) {
+            val side = (canvasW * (layer.fontSizeSp / 220f)).coerceIn(48f, min(canvasW, canvasH) * 0.6f)
+            val ratio = customBmp.width.toFloat() / customBmp.height.toFloat().coerceAtLeast(0.01f)
+            val drawW = if (ratio >= 1f) side else side * ratio
+            val drawH = if (ratio >= 1f) side / ratio else side
+            val rect = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(customBmp, null, rect, bmpPaint)
+            return
+        }
+
         val label = layer.stickerText.ifBlank { layer.name }
         val isEmoji = label.length <= 4 && label.any { it.code > 255 }
         val sizePx = (canvasW * (layer.fontSizeSp / 260f)).coerceIn(28f, 220f)
@@ -276,7 +385,11 @@ object LayerCompositor {
             val padX = sizePx * 0.48f
             val padY = sizePx * 0.25f
             val rect = RectF(-tw / 2f - padX, -sizePx * 0.55f - padY, tw / 2f + padX, sizePx * 0.55f + padY)
-            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 139, 107, 255) }
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val base = layer.backgroundColorHex.toInt()
+                val alpha = (layer.backgroundOpacity.coerceIn(0.2f, 1f) * 255f).toInt()
+                color = if (base == 0xFF171717.toInt()) Color.argb(alpha, 167, 139, 250) else Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
+            }
             canvas.drawRoundRect(rect, 26f, 26f, bg)
             if (layer.strokeWidthDp > 0f) {
                 val st = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -367,10 +480,10 @@ object LayerCompositor {
         val w = canvasW * 0.34f
         val h = w * 0.6f
         val rect = RectF(-w / 2f, -h / 2f, w / 2f, h / 2f)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(180, 16, 185, 129) }
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 41, 39, 37) }
         canvas.drawRoundRect(rect, 18f, 18f, bg)
         val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
+            color = Color.rgb(242, 238, 231)
             textAlign = Paint.Align.CENTER
             textSize = w * 0.14f
             typeface = Typeface.DEFAULT_BOLD
@@ -426,16 +539,54 @@ object LayerCompositor {
         }
     }
 
-    fun resolveTypeface(context: Context, font: TextScriptFont, customPath: String?, bold: Boolean): Typeface {
+    fun resolveTypeface(
+        context: Context,
+        font: TextScriptFont,
+        customPath: String?,
+        bold: Boolean,
+        textHint: String = ""
+    ): Typeface {
+        val needsArabicUrdu = font == TextScriptFont.URDU ||
+            font == TextScriptFont.ARABIC ||
+            FontFileValidator.containsArabicOrUrdu(textHint)
+
+        // 1. Custom imported TTF/OTF file
         if (font == TextScriptFont.CUSTOM && !customPath.isNullOrBlank()) {
             val customFile = File(customPath)
-            if (customFile.exists()) {
+            if (customFile.exists() && customFile.length() > 0L) {
                 val loaded = runCatching { Typeface.createFromFile(customFile) }.getOrNull()
                 if (loaded != null) {
-                    return if (bold) Typeface.create(loaded, Typeface.BOLD) else loaded
+                    val hasNeededGlyphs = !FontFileValidator.containsArabicOrUrdu(textHint) ||
+                        supportsArabicGlyphs(loaded)
+                    if (hasNeededGlyphs) {
+                        return if (bold) Typeface.create(loaded, Typeface.BOLD) else loaded
+                    }
                 }
             }
         }
+
+        // 2. If Urdu/Arabic is required, check bundled font first; if it lacks Arabic/Urdu glyphs
+        //    (e.g., Latin-subsetted bundle), fall back to system Nastaliq/Naskh/default HarfBuzz font.
+        if (needsArabicUrdu) {
+            val candidateResId = when (font) {
+                TextScriptFont.URDU -> R.font.noto_nastaliq_urdu
+                TextScriptFont.ARABIC -> R.font.cairo
+                else -> null
+            }
+            if (candidateResId != null) {
+                val bundled = runCatching { ResourcesCompat.getFont(context, candidateResId) }.getOrNull()
+                if (bundled != null && supportsArabicGlyphs(bundled)) {
+                    return if (bold) Typeface.create(bundled, Typeface.BOLD) else bundled
+                }
+            }
+            val systemUrduArabic = loadSystemArabicUrduTypeface(preferNastaliq = font == TextScriptFont.URDU)
+            if (systemUrduArabic != null) {
+                return if (bold && font != TextScriptFont.URDU) Typeface.create(systemUrduArabic, Typeface.BOLD) else systemUrduArabic
+            }
+            return if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
+        }
+
+        // 3. Standard Latin/display/mono bundled fonts
         val resId = when (font) {
             TextScriptFont.DISPLAY -> R.font.space_grotesk
             TextScriptFont.CLEAN -> R.font.plus_jakarta_sans
@@ -450,6 +601,37 @@ object LayerCompositor {
             Typeface.DEFAULT
         }
         return if (bold) Typeface.create(base, Typeface.BOLD) else base
+    }
+
+    private fun supportsArabicGlyphs(typeface: Typeface): Boolean {
+        return runCatching {
+            val p = Paint().apply { this.typeface = typeface }
+            p.hasGlyph("\u0645") && p.hasGlyph("\u0627") // م and ا
+        }.getOrDefault(false)
+    }
+
+    private fun loadSystemArabicUrduTypeface(preferNastaliq: Boolean): Typeface? {
+        val candidates = if (preferNastaliq) {
+            listOf(
+                "/system/fonts/NotoNastaliqUrdu-Regular.ttf",
+                "/system/fonts/NotoNaskhArabic-Regular.ttf",
+                "/system/fonts/DroidNaskh-Regular.ttf"
+            )
+        } else {
+            listOf(
+                "/system/fonts/NotoNaskhArabic-Regular.ttf",
+                "/system/fonts/DroidNaskh-Regular.ttf",
+                "/system/fonts/NotoNastaliqUrdu-Regular.ttf"
+            )
+        }
+        for (path in candidates) {
+            val f = File(path)
+            if (f.exists() && f.length() > 0L) {
+                val tf = runCatching { Typeface.createFromFile(f) }.getOrNull()
+                if (tf != null) return tf
+            }
+        }
+        return null
     }
 
     fun copyCustomFontToAppStorage(context: Context, uri: Uri): String? {

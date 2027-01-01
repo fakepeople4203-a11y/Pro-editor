@@ -246,8 +246,8 @@ fun PhotoEditorScreen(
                     label = { Text(info.first) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricViolet,
-                        selectedLabelColor = TextPrimary,
-                        selectedLeadingIconColor = TextPrimary
+                        selectedLabelColor = ObsidianBlack,
+                        selectedLeadingIconColor = ObsidianBlack
                     )
                 )
             }
@@ -577,7 +577,7 @@ fun AddTypographyDialog(
                     selectedFont,
                     selectedAnim,
                     0xFFFFFFFF,
-                    if (useGradient) 0xFF38BDF8 else null,
+                    if (useGradient) 0xFFD58B72 else null,
                     outline,
                     true,
                     pill

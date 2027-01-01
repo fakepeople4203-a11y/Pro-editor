@@ -57,20 +57,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
-import com.example.ui.theme.CharcoalBase
-import com.example.ui.theme.CharcoalElevated
-import com.example.ui.theme.CharcoalHigh
-import com.example.ui.theme.CharcoalOutline
-import com.example.ui.theme.CharcoalOutlineSubtle
-import com.example.ui.theme.ElectricViolet
-import com.example.ui.theme.ElectricVioletDark
-import com.example.ui.theme.GoldCreator
-import com.example.ui.theme.GoldCreatorContainer
-import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.SkyCyan
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
+import com.example.ui.theme.LocalStudioPalette
 import com.example.ui.theme.WarningAmber
 
 @Composable
@@ -108,35 +95,32 @@ fun StudioAsyncAsset(
 
 @Composable
 fun ProEditorWordmark(modifier: Modifier = Modifier, compact: Boolean = false) {
+    val palette = LocalStudioPalette.current
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StudioAsyncAsset(
-            resId = R.drawable.ic_launcher_art_1798289423012,
-            contentDescription = "Pro Editor emblem",
-            maxSizePx = 192,
-            modifier = Modifier
-                .size(if (compact) 34.dp else 44.dp)
-                .clip(RoundedCornerShape(if (compact) 10.dp else 13.dp))
-                .border(
-                    1.2.dp,
-                    Brush.linearGradient(listOf(SkyCyan, ElectricViolet)),
-                    RoundedCornerShape(if (compact) 10.dp else 13.dp)
-                )
+        ProEditorLogoMark(
+            size = if (compact) 36.dp else 46.dp,
+            contentDescription = "$APP_BRAND_NAME emblem"
         )
         Spacer(Modifier.width(10.dp))
         Column {
             Text(
-                text = "PRO EDITOR",
+                text = APP_BRAND_NAME,
                 style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
-                color = TextPrimary,
-                letterSpacing = 1.2.sp
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.25.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "by Yaseen Edits",
+                text = "by $CREATOR_BRAND_NAME",
                 style = MaterialTheme.typography.labelSmall,
-                color = SkyCyan
+                color = palette.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -147,40 +131,13 @@ fun YaseenEditsCreatorBadge(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(50)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = shape,
-        color = GoldCreatorContainer,
-        border = BorderStroke(1.dp, GoldCreator.copy(alpha = 0.45f))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                tint = GoldCreator,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "YASEEN EDITS",
-                style = MaterialTheme.typography.labelSmall,
-                color = GoldCreator,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
+    YaseenEditXCreatorBadge(modifier = modifier, onClick = onClick)
 }
 
 @Composable
 fun StatusPill(
     label: String,
-    accent: Color = SkyCyan,
+    accent: Color = LocalStudioPalette.current.secondary,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     testTag: String? = null
@@ -189,10 +146,10 @@ fun StatusPill(
         modifier = if (testTag != null) modifier.testTag(testTag) else modifier,
         shape = RoundedCornerShape(50),
         color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.36f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -246,24 +203,24 @@ fun UnsavedChangesPill(
 @Composable
 fun StudioCard(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = CharcoalElevated,
-    borderColor: Color = CharcoalOutline,
+    backgroundColor: Color = Color.Unspecified,
+    borderColor: Color = Color.Unspecified,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Surface(
-        modifier = modifier
-            .shadow(elevation = 4.dp, shape = MaterialTheme.shapes.medium, ambientColor = Color.Black.copy(0.4f), spotColor = Color.Black.copy(0.45f))
-            .clip(MaterialTheme.shapes.medium)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = MaterialTheme.shapes.medium,
-        color = backgroundColor,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 1.dp
-    ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
-    }
+    val palette = LocalStudioPalette.current
+    val corner = palette.cardCornerRadiusDp.dp
+    GlassCard(
+        modifier = modifier,
+        tintColor = backgroundColor,
+        borderColor = borderColor,
+        cornerRadius = corner,
+        elevation = 4.dp,
+        onClick = onClick,
+        contentPadding = contentPadding,
+        content = content
+    )
 }
 
 @Composable
@@ -272,34 +229,33 @@ fun EmptyStateCard(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    accent: Color = SkyCyan,
+    accent: Color = LocalStudioPalette.current.primary,
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
     testTag: String = "empty_state_card"
 ) {
+    val palette = LocalStudioPalette.current
     StudioCard(
         modifier = modifier.fillMaxWidth().testTag(testTag),
-        borderColor = CharcoalOutline,
+        borderColor = palette.border,
         contentPadding = PaddingValues(20.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
-            }
+            StudioIconBadge(
+                icon = icon,
+                accent = accent,
+                contentDescription = null,
+                size = 52.dp,
+                iconSize = 24.dp,
+                cornerRadius = 15.dp
+            )
             Spacer(Modifier.height(12.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary, textAlign = TextAlign.Center)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Center)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary, textAlign = TextAlign.Center)
             if (actionLabel != null && onActionClick != null) {
                 Spacer(Modifier.height(14.dp))
                 GradientActionButton(
@@ -322,44 +278,16 @@ fun GradientActionButton(
     enabled: Boolean = true,
     testTag: String = "gradient_action_button"
 ) {
-    val brush = if (enabled) {
-        Brush.horizontalGradient(listOf(SkyCyan, ElectricVioletDark, ElectricViolet))
-    } else {
-        Brush.horizontalGradient(listOf(CharcoalHigh, CharcoalHigh))
-    }
-    Box(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .height(50.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(brush)
-            .testTag(testTag)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (enabled) TextPrimary else TextTertiary,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(Modifier.width(7.dp))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) TextPrimary else TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+    GlassButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        icon = icon,
+        accent = LocalStudioPalette.current.primary,
+        enabled = enabled,
+        prominent = true,
+        testTag = testTag
+    )
 }
 
 @Composable
@@ -370,29 +298,34 @@ fun SectionHeader(
     onActionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalStudioPalette.current
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp),
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
         if (actionLabel != null && onActionClick != null) {
             Button(
                 onClick = onActionClick,
-                colors = ButtonDefaults.textButtonColors(contentColor = SkyCyan),
+                colors = ButtonDefaults.textButtonColors(contentColor = palette.secondary),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
@@ -410,10 +343,18 @@ fun StudioTopBar(
     titleBadge: @Composable (() -> Unit)? = null,
     actions: @Composable () -> Unit = {}
 ) {
+    val palette = LocalStudioPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CharcoalBase)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        palette.cardSurfaceSolid.copy(alpha = 0.72f),
+                        palette.secondaryBackground.copy(alpha = 0.86f)
+                    )
+                )
+            )
     ) {
         Row(
             modifier = Modifier
@@ -430,7 +371,8 @@ fun StudioTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Navigate back",
-                        tint = TextPrimary
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             } else {
@@ -444,7 +386,7 @@ fun StudioTopBar(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -455,7 +397,7 @@ fun StudioTopBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = palette.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -463,7 +405,7 @@ fun StudioTopBar(
             }
             Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
-        HorizontalDivider(thickness = 1.dp, color = CharcoalOutlineSubtle)
+        HorizontalDivider(thickness = 0.8.dp, color = palette.borderSubtle)
     }
 }
 
@@ -475,19 +417,20 @@ fun EditorSliderRow(
     valueLabel: String,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (() -> Unit)? = null,
-    accent: Color = SkyCyan
+    accent: Color = LocalStudioPalette.current.primary
 ) {
+    val palette = LocalStudioPalette.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = CharcoalHigh,
-                border = BorderStroke(1.dp, CharcoalOutlineSubtle)
+                shape = RoundedCornerShape(7.dp),
+                color = palette.cardHigh,
+                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.30f))
             ) {
                 Text(
                     text = valueLabel,
@@ -503,9 +446,9 @@ fun EditorSliderRow(
             valueRange = valueRange,
             onValueChangeFinished = onValueChangeFinished,
             colors = SliderDefaults.colors(
-                thumbColor = TextPrimary,
+                thumbColor = palette.textPrimary,
                 activeTrackColor = accent,
-                inactiveTrackColor = CharcoalHigh
+                inactiveTrackColor = palette.cardHigh
             )
         )
     }
@@ -521,36 +464,36 @@ fun QuickToolTile(
     badge: String? = null,
     testTag: String = "tool_tile_$label"
 ) {
-    Surface(
+    val palette = LocalStudioPalette.current
+    val corner = palette.cardCornerRadiusDp.dp.coerceAtMost(20.dp)
+    GlassCard(
         modifier = modifier
-            .heightIn(min = 104.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .testTag(testTag)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = CharcoalElevated,
-        border = BorderStroke(1.dp, CharcoalOutline)
+            .height(98.dp)
+            .testTag(testTag),
+        borderColor = accent.copy(alpha = 0.28f),
+        cornerRadius = corner,
+        elevation = 3.dp,
+        onClick = onClick,
+        contentPadding = PaddingValues(vertical = 10.dp, horizontal = 8.dp)
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(13.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.height(8.dp))
+            StudioIconBadge(
+                icon = icon,
+                accent = accent,
+                contentDescription = label,
+                size = 40.dp,
+                iconSize = 20.dp,
+                cornerRadius = 12.dp
+            )
+            Spacer(Modifier.height(7.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
+                color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

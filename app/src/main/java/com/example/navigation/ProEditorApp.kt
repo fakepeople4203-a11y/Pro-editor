@@ -4,22 +4,22 @@ import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -62,15 +62,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.core.PreviewQuality
+import com.example.core.SocialAuthProvider
 import com.example.core.StudioPreferences
+import com.example.core.checkPendingOAuthResult
 import com.example.core.friendlyFirestoreMessage
+import com.example.core.getLinkedProviderIds
 import com.example.core.isUserAdmin
+import com.example.core.linkOAuthProvider
 import com.example.core.onGoogleSignInClicked
+import com.example.core.signInWithOAuthProvider
 import com.example.core.signOutUser
+import com.example.data.AppearancePreferencesStore
 import com.example.data.LocalProjectRecord
 import com.example.data.LocalProjectStore
 import com.example.data.ProEditorRepository
+import com.example.data.StudioLibraryStore
 import com.example.data.migrateLocalProjectsToCloud
+import com.example.ui.components.StudioWallpaperBackdrop
+import com.example.ui.theme.AppearancePreferences
+import com.example.ui.theme.LocalStudioPalette
+import com.example.ui.theme.ProEditorTheme
 import com.example.model.AppNotification
 import com.example.model.ColorPreset
 import com.example.model.CommunityPost
@@ -85,8 +96,11 @@ import com.example.ui.screens.AiToolsCenterScreen
 import com.example.ui.screens.ChatAndNotificationsScreen
 import com.example.ui.screens.CreatorCommunityScreen
 import com.example.ui.screens.EffectsAndFiltersStoreScreen
+import com.example.ui.screens.ExportHistoryScreen
 import com.example.ui.screens.ExportScreen
 import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.ImportCenterScreen
+import com.example.ui.screens.MyFontsScreen
 import com.example.ui.screens.MyProjectsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PhotoEditorScreen
@@ -94,8 +108,23 @@ import com.example.ui.screens.PremiumMembershipScreen
 import com.example.ui.screens.SettingsAndHelpScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TemplatesLibraryScreen
+import com.example.data.CustomEmojiStore
+import com.example.data.EmotionPresetStore
+import com.example.data.ProjectVersionStore
+import com.example.data.SignatureFeaturesStore
+import com.example.data.StyleDnaStore
+import com.example.data.TimelineTimeMachineStore
+import com.example.engine.DoctorCategory
+import com.example.ui.components.GlassNavigationSurface
+import com.example.ui.screens.AiEditDoctorScreen
+import com.example.ui.screens.CustomEmojiStudioScreen
+import com.example.ui.screens.EmotionSyncStudioScreen
+import com.example.ui.screens.MultiVersionStudioScreen
+import com.example.ui.screens.StyleDnaStudioScreen
+import com.example.ui.screens.TimelineTimeMachineScreen
 import com.example.ui.screens.UserProfileScreen
 import com.example.ui.screens.VideoEditorScreen
+import com.example.ui.screens.XmlImportScreen
 import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ObsidianBlack
@@ -132,6 +161,16 @@ object ProRoutes {
     const val SETTINGS = "settings"
     const val ABOUT_CREATOR = "about_creator"
     const val ADMIN = "admin"
+    const val IMPORT_CENTER = "import_center"
+    const val MY_FONTS = "my_fonts"
+    const val EXPORT_HISTORY = "export_history"
+    const val XML_IMPORT = "xml_import"
+    const val EMOJI_STUDIO = "emoji_studio"
+    const val AI_EDIT_DOCTOR = "ai_edit_doctor"
+    const val STYLE_DNA = "style_dna"
+    const val EMOTION_SYNC = "emotion_sync"
+    const val TIMELINE_TIME_MACHINE = "timeline_time_machine"
+    const val MULTI_VERSION_STUDIO = "multi_version_studio"
 }
 
 private data class TopNavItem(
@@ -143,9 +182,8 @@ private data class TopNavItem(
 
 private val bottomNavItems = listOf(
     TopNavItem(ProRoutes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    TopNavItem(ProRoutes.VIDEO_EDITOR, "Studio", Icons.Filled.MovieCreation, Icons.Outlined.MovieCreation),
+    TopNavItem(ProRoutes.PROJECTS, "Projects", Icons.Filled.FolderOpen, Icons.Outlined.FolderOpen),
     TopNavItem(ProRoutes.AI_TOOLS, "AI Lab", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    TopNavItem(ProRoutes.COMMUNITY, "Feed", Icons.Filled.Explore, Icons.Outlined.Explore),
     TopNavItem(ProRoutes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
@@ -153,6 +191,8 @@ private val bottomNavItems = listOf(
 fun ProEditorAppRoot() {
     val context = LocalContext.current
     val prefs = remember(context) { StudioPreferences(context) }
+    val appearanceStore = remember(context) { AppearancePreferencesStore(context) }
+    val appearance by appearanceStore.appearanceFlow.collectAsStateWithLifecycle(initialValue = AppearancePreferences())
     val onboardingDone by prefs.onboardingCompleted.collectAsStateWithLifecycle(initialValue = false)
     val scope = rememberCoroutineScope()
 
@@ -195,19 +235,26 @@ fun ProEditorAppRoot() {
         }
     }
 
-    when {
-        showSplash -> SplashScreen(onFinished = { showSplash = false })
-        !onboardingDone -> OnboardingScreen(
-            onComplete = { scope.launch { prefs.setOnboardingCompleted(true) } }
-        )
-        else -> {
-            ProEditorStudioShell(
-                currentUser = currentUser,
-                firebaseConfigWarning = firebaseConfigWarning,
-                prefs = prefs,
-                onUserSignedIn = { user -> currentUser = user },
-                onUserSignedOut = { currentUser = null }
-            )
+    ProEditorTheme(appearance = appearance) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            StudioWallpaperBackdrop(appearance = appearance)
+            when {
+                showSplash -> SplashScreen(onFinished = { showSplash = false })
+                !onboardingDone -> OnboardingScreen(
+                    onComplete = { scope.launch { prefs.setOnboardingCompleted(true) } }
+                )
+                else -> {
+                    ProEditorStudioShell(
+                        currentUser = currentUser,
+                        firebaseConfigWarning = firebaseConfigWarning,
+                        prefs = prefs,
+                        appearance = appearance,
+                        appearanceStore = appearanceStore,
+                        onUserSignedIn = { user -> currentUser = user },
+                        onUserSignedOut = { currentUser = null }
+                    )
+                }
+            }
         }
     }
 }
@@ -217,6 +264,8 @@ private fun ProEditorStudioShell(
     currentUser: FirebaseUser?,
     firebaseConfigWarning: String?,
     prefs: StudioPreferences,
+    appearance: AppearancePreferences,
+    appearanceStore: AppearancePreferencesStore,
     onUserSignedIn: (FirebaseUser) -> Unit,
     onUserSignedOut: () -> Unit
 ) {
@@ -236,10 +285,28 @@ private fun ProEditorStudioShell(
     }
 
     val localProjectStore = remember(context) { LocalProjectStore(context) }
+    val libraryStore = remember(context) { StudioLibraryStore(context) }
+    val emojiStore = remember(context) { CustomEmojiStore(context) }
+    val featuresStore = remember(context) { SignatureFeaturesStore(context) }
+    val styleDnaStore = remember(context) { StyleDnaStore(context) }
+    val emotionPresetStore = remember(context) { EmotionPresetStore(context) }
+    val timeMachineStore = remember(context, localProjectStore) { TimelineTimeMachineStore(context, localProjectStore) }
+    val projectVersionStore = remember(context, localProjectStore) { ProjectVersionStore(context, localProjectStore) }
+    val doctorReportHistory by featuresStore.reportHistory.collectAsStateWithLifecycle()
+    val styleDnaProfiles by styleDnaStore.profiles.collectAsStateWithLifecycle()
+    val importedFonts by libraryStore.fonts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val favoriteFontIds by libraryStore.favoriteFontIds.collectAsStateWithLifecycle(initialValue = emptySet())
+    val importedAssets by libraryStore.imports.collectAsStateWithLifecycle(initialValue = emptyList())
+    val exportHistory by libraryStore.exportHistory.collectAsStateWithLifecycle(initialValue = emptyList())
+    val userTemplates by libraryStore.userTemplates.collectAsStateWithLifecycle(initialValue = emptyList())
 
     // Single persistent Editor & AI ViewModels keep active work intact across optional sign-in/out.
     val editorVm: EditorViewModel = viewModel(key = "studio_editor_vm")
     val aiVm: AiToolsViewModel = viewModel(key = "studio_ai_vm")
+
+    LaunchedEffect(editorVm, timeMachineStore) {
+        editorVm.attachTimeMachineStore(timeMachineStore)
+    }
 
     val isGuestMode = currentUser == null
     val adminAccess = remember(currentUser) { isUserAdmin(currentUser) }
@@ -295,6 +362,9 @@ private fun ProEditorStudioShell(
     val aiTextState by aiVm.textState.collectAsStateWithLifecycle()
     val aiGradeState by aiVm.gradeState.collectAsStateWithLifecycle()
     val aiImageState by aiVm.imageState.collectAsStateWithLifecycle()
+    val aiEnhanceState by aiVm.enhanceState.collectAsStateWithLifecycle()
+    val aiBgRemovalState by aiVm.bgRemovalState.collectAsStateWithLifecycle()
+    val aiCaptionsState by aiVm.captionsState.collectAsStateWithLifecycle()
 
     val watermarkPref by prefs.watermarkEnabled.collectAsStateWithLifecycle(initialValue = true)
     val autoSavePref by prefs.autoSaveEnabled.collectAsStateWithLifecycle(initialValue = true)
@@ -308,11 +378,30 @@ private fun ProEditorStudioShell(
     val defaultBitratePref by prefs.defaultVideoBitrateMbps.collectAsStateWithLifecycle(initialValue = 12)
     val defaultAudioVolPref by prefs.defaultAudioVolume.collectAsStateWithLifecycle(initialValue = 1f)
     val defaultAudioFadePref by prefs.defaultAudioFadeMs.collectAsStateWithLifecycle(initialValue = 400L)
+    val appLanguagePref by prefs.appLanguage.collectAsStateWithLifecycle(initialValue = "en")
+    val privacyLocalOnlyPref by prefs.privacyLocalOnly.collectAsStateWithLifecycle(initialValue = false)
+    val crashRecoveryPref by prefs.crashRecoveryEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val notifyExportsPref by prefs.notifyExports.collectAsStateWithLifecycle(initialValue = true)
+    val notifyAutoSavePref by prefs.notifyAutoSave.collectAsStateWithLifecycle(initialValue = true)
+    val notifyCommunityPref by prefs.notifyCommunity.collectAsStateWithLifecycle(initialValue = false)
+    val emojiStylePref by prefs.emojiStyleMode.collectAsStateWithLifecycle(initialValue = "ANDROID")
+    val doctorAutoScanPref by prefs.doctorAutoScan.collectAsStateWithLifecycle(initialValue = true)
+    val doctorAllowAutoFixPref by prefs.doctorAllowAutoFix.collectAsStateWithLifecycle(initialValue = true)
+    val doctorCategoriesCsvPref by prefs.doctorEnabledCategoriesCsv.collectAsStateWithLifecycle(
+        initialValue = "TEXT,MEDIA,AUDIO,TIMELINE,EXPORT,FONTS,COMPATIBILITY"
+    )
+    val defaultStyleDnaIdPref by prefs.defaultStyleDnaId.collectAsStateWithLifecycle(initialValue = "dna_midnight_cinema")
+    val styleAutoExtractGradePref by prefs.styleAutoExtractGrade.collectAsStateWithLifecycle(initialValue = true)
+    val defaultEmotionCategoryPref by prefs.defaultEmotionCategory.collectAsStateWithLifecycle(initialValue = "CINEMATIC")
+    val emotionAutoAnalyzePref by prefs.emotionAutoAnalyze.collectAsStateWithLifecycle(initialValue = true)
+    val emotionBeatSyncPref by prefs.emotionBeatSync.collectAsStateWithLifecycle(initialValue = true)
+    val emotionIntensityPref by prefs.emotionAnimationIntensity.collectAsStateWithLifecycle(initialValue = 1f)
+    val emotionApplyGradePref by prefs.emotionApplyGrade.collectAsStateWithLifecycle(initialValue = true)
 
-    val homeVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+    val homeVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) {
             editorVm.setProjectMode("VIDEO")
-            editorVm.importVideoUri(context, uri)
+            editorVm.importVideoUris(context, uris)
             navController.navigate(ProRoutes.VIDEO_EDITOR)
         }
     }
@@ -506,6 +595,78 @@ private fun ProEditorStudioShell(
         }
     }
 
+    val triggerOAuthSignIn: (SocialAuthProvider) -> Unit = { provider ->
+        if (!authLoading) {
+            if (provider == SocialAuthProvider.GOOGLE) {
+                triggerOptionalGoogleSignIn()
+            } else {
+                activeAuthJob?.cancel()
+                authError = null
+                authLoading = true
+                signInWithOAuthProvider(
+                    context = context,
+                    provider = provider,
+                    onAuthSuccess = { user ->
+                        authLoading = false
+                        authError = null
+                        onUserSignedIn(user)
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Signed in with ${provider.displayName} as ${user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Creator"}"
+                            )
+                        }
+                    },
+                    onAuthError = { err ->
+                        authLoading = false
+                        authError = err
+                        scope.launch { snackbarHostState.showSnackbar(err) }
+                    },
+                    onAuthCancelled = {
+                        authLoading = false
+                    }
+                )
+            }
+        }
+    }
+
+    val triggerLinkProvider: (SocialAuthProvider) -> Unit = { provider ->
+        if (!authLoading) {
+            authError = null
+            authLoading = true
+            linkOAuthProvider(
+                context = context,
+                provider = provider,
+                onLinkSuccess = { updatedUser ->
+                    authLoading = false
+                    onUserSignedIn(updatedUser)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("${provider.displayName} account linked successfully.")
+                    }
+                },
+                onLinkError = { err ->
+                    authLoading = false
+                    authError = err
+                    scope.launch { snackbarHostState.showSnackbar(err) }
+                }
+            )
+        }
+    }
+
+    LaunchedEffect(context) {
+        checkPendingOAuthResult(
+            context = context,
+            onAuthSuccess = { user ->
+                authLoading = false
+                authError = null
+                onUserSignedIn(user)
+            },
+            onAuthError = { err ->
+                authLoading = false
+                authError = err
+            }
+        )
+    }
+
     val handleSignOut: () -> Unit = {
         activeAuthJob?.cancel()
         authLoading = false
@@ -532,7 +693,7 @@ private fun ProEditorStudioShell(
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route ?: ProRoutes.HOME
     val showTopLevelNav = currentRoute in listOf(
-        ProRoutes.HOME, ProRoutes.AI_TOOLS, ProRoutes.COMMUNITY, ProRoutes.PROFILE
+        ProRoutes.HOME, ProRoutes.PROJECTS, ProRoutes.AI_TOOLS, ProRoutes.PROFILE
     )
 
     // Auto-save active local project when user backgrounds the app inside an editor.
@@ -558,14 +719,16 @@ private fun ProEditorStudioShell(
         navController.popBackStack()
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    val palette = LocalStudioPalette.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Transparent)) {
         val isExpanded = maxWidth >= 600.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (isExpanded && showTopLevelNav) {
+                GlassNavigationSurface(modifier = Modifier.fillMaxHeight()) {
                 NavigationRail(
-                    containerColor = CharcoalBase,
-                    contentColor = TextPrimary,
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = palette.textPrimary,
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     bottomNavItems.forEach { item ->
@@ -585,34 +748,38 @@ private fun ProEditorStudioShell(
                             },
                             label = { Text(item.label) },
                             colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = SkyCyan,
-                                selectedTextColor = SkyCyan,
-                                unselectedIconColor = TextSecondary,
-                                unselectedTextColor = TextSecondary,
-                                indicatorColor = ElectricViolet.copy(0.28f)
+                                selectedIconColor = palette.onPrimary,
+                                selectedTextColor = palette.primary,
+                                unselectedIconColor = palette.textSecondary,
+                                unselectedTextColor = palette.textSecondary,
+                                indicatorColor = palette.primary
                             )
                         )
                     }
                 }
+                }
             }
 
             Scaffold(
-                containerColor = ObsidianBlack,
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 snackbarHost = {
                     SnackbarHost(snackbarHostState) { data ->
                         Snackbar(
                             snackbarData = data,
-                            containerColor = CharcoalBase,
-                            contentColor = TextPrimary
+                            containerColor = palette.cardSurfaceSolid,
+                            contentColor = palette.textPrimary,
+                            actionColor = palette.primary
                         )
                     }
                 },
                 bottomBar = {
                     if (!isExpanded && showTopLevelNav) {
-                        NavigationBar(
-                            containerColor = CharcoalBase,
-                            modifier = Modifier.navigationBarsPadding()
-                        ) {
+                        GlassNavigationSurface(modifier = Modifier.fillMaxWidth()) {
+                            NavigationBar(
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                tonalElevation = 0.dp,
+                                modifier = Modifier.navigationBarsPadding()
+                            ) {
                             bottomNavItems.forEach { item ->
                                 val selected = currentRoute == item.route
                                 NavigationBarItem(
@@ -629,16 +796,17 @@ private fun ProEditorStudioShell(
                                             modifier = Modifier.size(22.dp)
                                         )
                                     },
-                                    label = { Text(item.label) },
+                                    label = { Text(item.label, maxLines = 1) },
                                     modifier = Modifier.testTag("nav_${item.route}"),
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = TextPrimary,
-                                        selectedTextColor = SkyCyan,
-                                        unselectedIconColor = TextSecondary,
-                                        unselectedTextColor = TextSecondary,
-                                        indicatorColor = ElectricViolet
+                                        selectedIconColor = palette.onPrimary,
+                                        selectedTextColor = palette.primary,
+                                        unselectedIconColor = palette.textSecondary,
+                                        unselectedTextColor = palette.textSecondary,
+                                        indicatorColor = palette.primary
                                     )
                                 )
+                            }
                             }
                         }
                     }
@@ -689,7 +857,18 @@ private fun ProEditorStudioShell(
                                 onApplyTemplate = { tmpl ->
                                     editorVm.applyTemplate(tmpl, context)
                                     navController.navigate(ProRoutes.VIDEO_EDITOR)
-                                }
+                                },
+                                onOpenCollab = { navController.navigate(ProRoutes.COMMUNITY) },
+                                onOpenUploadXml = { navController.navigate(ProRoutes.XML_IMPORT) },
+                                onOpenImportCenter = { navController.navigate(ProRoutes.IMPORT_CENTER) },
+                                onOpenMyFonts = { navController.navigate(ProRoutes.MY_FONTS) },
+                                onOpenExportHistory = { navController.navigate(ProRoutes.EXPORT_HISTORY) },
+                                onOpenEmojiStudio = { navController.navigate(ProRoutes.EMOJI_STUDIO) },
+                                onOpenEditDoctor = { navController.navigate(ProRoutes.AI_EDIT_DOCTOR) },
+                                onOpenStyleDna = { navController.navigate(ProRoutes.STYLE_DNA) },
+                                onOpenEmotionSync = { navController.navigate(ProRoutes.EMOTION_SYNC) },
+                                onOpenTimeMachine = { navController.navigate(ProRoutes.TIMELINE_TIME_MACHINE) },
+                                onOpenMultiVersion = { navController.navigate(ProRoutes.MULTI_VERSION_STUDIO) }
                             )
                         }
 
@@ -717,7 +896,38 @@ private fun ProEditorStudioShell(
                                 },
                                 previewMaxDecodePx = PreviewQuality.fromId(previewQualityPref).maxDecodePx,
                                 defaultAudioVolume = defaultAudioVolPref,
-                                defaultAudioFadeMs = defaultAudioFadePref
+                                defaultAudioFadeMs = defaultAudioFadePref,
+                                importedFonts = importedFonts,
+                                favoriteFontIds = favoriteFontIds,
+                                onToggleFavoriteFont = { fontId ->
+                                    scope.launch { libraryStore.toggleFavoriteFont(fontId) }
+                                },
+                                onImportFontUri = { uri, onResult ->
+                                    scope.launch {
+                                        val res = libraryStore.importFontFromUri(context, uri)
+                                        res.fold(
+                                            onSuccess = { rec ->
+                                                editorVm.postStatusMessage("Imported font \"${rec.displayName}\" (${rec.extension})")
+                                                onResult(rec.filePath)
+                                            },
+                                            onFailure = { err ->
+                                                editorVm.postStatusMessage(err.message ?: "Invalid font file")
+                                                onResult(null)
+                                            }
+                                        )
+                                    }
+                                },
+                                onOpenXmlImportScreen = { navController.navigate(ProRoutes.XML_IMPORT) },
+                                onOpenTemplates = { navController.navigate(ProRoutes.TEMPLATES) },
+                                onOpenAiLab = { navController.navigate(ProRoutes.AI_TOOLS) },
+                                emojiStore = emojiStore,
+                                onOpenEmojiStudio = { navController.navigate(ProRoutes.EMOJI_STUDIO) },
+                                defaultEmojiStyle = emojiStylePref,
+                                onChangeEmojiStyle = { mode ->
+                                    scope.launch { prefs.setEmojiStyleMode(mode) }
+                                },
+                                onOpenTimeMachine = { navController.navigate(ProRoutes.TIMELINE_TIME_MACHINE) },
+                                onOpenMultiVersion = { navController.navigate(ProRoutes.MULTI_VERSION_STUDIO) }
                             )
                         }
 
@@ -763,7 +973,18 @@ private fun ProEditorStudioShell(
                                     editorVm.setDirectPhotoBitmap(context, bmp, "AI Generated Image")
                                     navController.navigate(ProRoutes.PHOTO_EDITOR)
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                enhanceState = aiEnhanceState,
+                                bgRemovalState = aiBgRemovalState,
+                                captionsState = aiCaptionsState,
+                                importedFonts = importedFonts,
+                                onAddCaptionLayersToTimeline = { layers ->
+                                    editorVm.addStudioLayersBatch(layers, context)
+                                    navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                },
+                                onOpenEditDoctor = { navController.navigate(ProRoutes.AI_EDIT_DOCTOR) },
+                                onOpenStyleDna = { navController.navigate(ProRoutes.STYLE_DNA) },
+                                onOpenEmotionSync = { navController.navigate(ProRoutes.EMOTION_SYNC) }
                             )
                         }
 
@@ -786,6 +1007,10 @@ private fun ProEditorStudioShell(
                                 onSelectTemplate = { tmpl ->
                                     editorVm.applyTemplate(tmpl, context)
                                     navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                },
+                                userTemplates = userTemplates,
+                                onDeleteUserTemplate = { id ->
+                                    scope.launch { libraryStore.deleteUserTemplate(id) }
                                 }
                             )
                         }
@@ -840,7 +1065,9 @@ private fun ProEditorStudioShell(
                                         snackbarHostState.showSnackbar(msg)
                                     }
                                 },
-                                onDeleteCloudProject = { id -> cloudVm?.deleteProject(id) }
+                                onDeleteCloudProject = { id -> cloudVm?.deleteProject(id) },
+                                onOpenUploadXml = { navController.navigate(ProRoutes.XML_IMPORT) },
+                                showBackButton = false
                             )
                         }
 
@@ -855,7 +1082,11 @@ private fun ProEditorStudioShell(
                                         scope.launch { snackbarHostState.showSnackbar("Export Complete: $msg") }
                                     }
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onExportRecorded = { rec ->
+                                    scope.launch { libraryStore.recordExport(rec) }
+                                },
+                                onOpenEditDoctor = { navController.navigate(ProRoutes.AI_EDIT_DOCTOR) }
                             )
                         }
 
@@ -903,7 +1134,17 @@ private fun ProEditorStudioShell(
                                 onOpenAboutCreator = { navController.navigate(ProRoutes.ABOUT_CREATOR) },
                                 onOpenAdmin = { navController.navigate(ProRoutes.ADMIN) },
                                 onSignInWithGoogle = triggerOptionalGoogleSignIn,
-                                onSignOut = handleSignOut
+                                onSignOut = handleSignOut,
+                                onOpenMyImports = { navController.navigate(ProRoutes.IMPORT_CENTER) },
+                                onOpenMyFonts = { navController.navigate(ProRoutes.MY_FONTS) },
+                                onOpenMyTemplates = { navController.navigate(ProRoutes.TEMPLATES) },
+                                onOpenExportHistory = { navController.navigate(ProRoutes.EXPORT_HISTORY) },
+                                photoUrl = currentUser?.photoUrl?.toString(),
+                                isEmailVerified = currentUser?.isEmailVerified == true,
+                                linkedProviderIds = getLinkedProviderIds(currentUser),
+                                onSignInWithProvider = triggerOAuthSignIn,
+                                onLinkProvider = triggerLinkProvider,
+                                onOpenEmojiStudio = { navController.navigate(ProRoutes.EMOJI_STUDIO) }
                             )
                         }
 
@@ -955,7 +1196,143 @@ private fun ProEditorStudioShell(
                                 onSignInWithGoogle = triggerOptionalGoogleSignIn,
                                 onSignOut = handleSignOut,
                                 onOpenAboutCreator = { navController.navigate(ProRoutes.ABOUT_CREATOR) },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                appearance = appearance,
+                                onApplyTheme = { themeId ->
+                                    scope.launch {
+                                        appearanceStore.applyTheme(themeId)
+                                        snackbarHostState.showSnackbar("Applied theme: ${com.example.ui.theme.StudioThemeCatalog.byId(themeId).name}")
+                                    }
+                                },
+                                onSelectBuiltInWallpaper = { wpId ->
+                                    scope.launch {
+                                        appearanceStore.applyBuiltInWallpaper(wpId)
+                                        snackbarHostState.showSnackbar("Wallpaper updated")
+                                    }
+                                },
+                                onImportWallpaperUri = { uri ->
+                                    scope.launch {
+                                        val res = appearanceStore.importWallpaperFromUri(uri)
+                                        res.fold(
+                                            onSuccess = { snackbarHostState.showSnackbar("Custom wallpaper applied") },
+                                            onFailure = { snackbarHostState.showSnackbar(it.message ?: "Failed to import wallpaper") }
+                                        )
+                                    }
+                                },
+                                onUpdateWallpaperAdjustments = { op, bl, br, ov ->
+                                    scope.launch {
+                                        appearanceStore.updateWallpaperAdjustments(op, bl, br, ov)
+                                    }
+                                },
+                                onRemoveCustomWallpaper = {
+                                    scope.launch {
+                                        appearanceStore.removeCustomWallpaper()
+                                        snackbarHostState.showSnackbar("Custom wallpaper removed")
+                                    }
+                                },
+                                onResetWallpaper = {
+                                    scope.launch {
+                                        appearanceStore.resetWallpaperToDefault()
+                                        snackbarHostState.showSnackbar("Wallpaper reset to theme default")
+                                    }
+                                },
+                                onSaveAppearance = { updated ->
+                                    scope.launch {
+                                        appearanceStore.saveAppearance(updated)
+                                        snackbarHostState.showSnackbar("Appearance settings saved")
+                                    }
+                                },
+                                onResetAllAppearanceDefaults = {
+                                    scope.launch {
+                                        appearanceStore.resetAllToDefaults()
+                                        snackbarHostState.showSnackbar("Restored Midnight Violet defaults")
+                                    }
+                                },
+                                userDisplayName = currentUser?.displayName ?: profile?.displayName,
+                                userEmail = currentUser?.email,
+                                userPhotoUrl = currentUser?.photoUrl?.toString(),
+                                userEmailVerified = currentUser?.isEmailVerified == true,
+                                appLanguage = appLanguagePref,
+                                privacyLocalOnly = privacyLocalOnlyPref,
+                                crashRecoveryEnabled = crashRecoveryPref,
+                                notifyExports = notifyExportsPref,
+                                notifyAutoSave = notifyAutoSavePref,
+                                notifyCommunity = notifyCommunityPref,
+                                onChangeAppLanguage = { code ->
+                                    scope.launch {
+                                        prefs.setAppLanguage(code)
+                                        snackbarHostState.showSnackbar("Studio language preference updated")
+                                    }
+                                },
+                                onTogglePrivacyLocalOnly = { enabled ->
+                                    scope.launch { prefs.setPrivacyLocalOnly(enabled) }
+                                },
+                                onToggleCrashRecovery = { enabled ->
+                                    scope.launch { prefs.setCrashRecoveryEnabled(enabled) }
+                                },
+                                onToggleNotifyExports = { enabled ->
+                                    scope.launch { prefs.setNotifyExports(enabled) }
+                                },
+                                onToggleNotifyAutoSave = { enabled ->
+                                    scope.launch { prefs.setNotifyAutoSave(enabled) }
+                                },
+                                onToggleNotifyCommunity = { enabled ->
+                                    scope.launch { prefs.setNotifyCommunity(enabled) }
+                                },
+                                onOpenEmojiStudio = { navController.navigate(ProRoutes.EMOJI_STUDIO) },
+                                defaultEmojiStyle = emojiStylePref,
+                                onChangeEmojiStyle = { mode ->
+                                    scope.launch {
+                                        prefs.setEmojiStyleMode(mode)
+                                        val label = com.example.data.EmojiStyleMode.fromId(mode).label
+                                        snackbarHostState.showSnackbar("Default emoji style set to $label")
+                                    }
+                                },
+                                doctorAutoScan = doctorAutoScanPref,
+                                doctorAllowAutoFix = doctorAllowAutoFixPref,
+                                doctorReportCount = doctorReportHistory.size,
+                                styleAutoExtractGrade = styleAutoExtractGradePref,
+                                styleProfileCount = styleDnaProfiles.size,
+                                defaultEmotionCategory = defaultEmotionCategoryPref,
+                                emotionAutoAnalyze = emotionAutoAnalyzePref,
+                                emotionBeatSync = emotionBeatSyncPref,
+                                emotionAnimationIntensity = emotionIntensityPref,
+                                emotionApplyGrade = emotionApplyGradePref,
+                                onToggleDoctorAutoScan = { enabled ->
+                                    scope.launch { prefs.setDoctorAutoScan(enabled) }
+                                },
+                                onToggleDoctorAllowAutoFix = { enabled ->
+                                    scope.launch { prefs.setDoctorAllowAutoFix(enabled) }
+                                },
+                                onClearDoctorHistory = {
+                                    scope.launch {
+                                        featuresStore.clearAllReports()
+                                        snackbarHostState.showSnackbar("Cleared AI Edit Doctor history")
+                                    }
+                                },
+                                onToggleStyleAutoExtractGrade = { enabled ->
+                                    scope.launch { prefs.setStyleAutoExtractGrade(enabled) }
+                                },
+                                onChangeDefaultEmotionCategory = { id ->
+                                    scope.launch { prefs.setDefaultEmotionCategory(id) }
+                                },
+                                onToggleEmotionAutoAnalyze = { enabled ->
+                                    scope.launch { prefs.setEmotionAutoAnalyze(enabled) }
+                                },
+                                onToggleEmotionBeatSync = { enabled ->
+                                    scope.launch { prefs.setEmotionBeatSync(enabled) }
+                                },
+                                onChangeEmotionIntensity = { value ->
+                                    scope.launch { prefs.setEmotionAnimationIntensity(value) }
+                                },
+                                onToggleEmotionApplyGrade = { enabled ->
+                                    scope.launch { prefs.setEmotionApplyGrade(enabled) }
+                                },
+                                onOpenEditDoctor = { navController.navigate(ProRoutes.AI_EDIT_DOCTOR) },
+                                onOpenStyleDna = { navController.navigate(ProRoutes.STYLE_DNA) },
+                                onOpenEmotionSync = { navController.navigate(ProRoutes.EMOTION_SYNC) },
+                                onOpenTimeMachine = { navController.navigate(ProRoutes.TIMELINE_TIME_MACHINE) },
+                                onOpenMultiVersion = { navController.navigate(ProRoutes.MULTI_VERSION_STUDIO) }
                             )
                         }
 
@@ -971,6 +1348,242 @@ private fun ProEditorStudioShell(
                                 studioConfig = studioConfig,
                                 onResolveReport = { id, status -> cloudVm?.resolveReportAsAdmin(id, status) },
                                 onUpdateStudioConfig = { ann, feat, wm -> cloudVm?.updateStudioConfigAsAdmin(ann, feat, wm) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ProRoutes.IMPORT_CENTER) {
+                            ImportCenterScreen(
+                                libraryStore = libraryStore,
+                                imports = importedAssets,
+                                onBack = { navController.popBackStack() },
+                                onOpenXmlImport = { navController.navigate(ProRoutes.XML_IMPORT) },
+                                onOpenMyFonts = { navController.navigate(ProRoutes.MY_FONTS) },
+                                onOpenVideoWithUri = { uri ->
+                                    editorVm.setProjectMode("VIDEO")
+                                    editorVm.importVideoUri(context, uri)
+                                    navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                },
+                                onOpenPhotoWithUri = { uri ->
+                                    editorVm.setProjectMode("PHOTO")
+                                    editorVm.loadPhotoUri(context, uri)
+                                    navController.navigate(ProRoutes.PHOTO_EDITOR)
+                                },
+                                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+
+                        composable(ProRoutes.MY_FONTS) {
+                            MyFontsScreen(
+                                libraryStore = libraryStore,
+                                fonts = importedFonts,
+                                onBack = { navController.popBackStack() },
+                                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+
+                        composable(ProRoutes.EXPORT_HISTORY) {
+                            ExportHistoryScreen(
+                                libraryStore = libraryStore,
+                                exports = exportHistory,
+                                onBack = { navController.popBackStack() },
+                                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+
+                        composable(ProRoutes.XML_IMPORT) {
+                            XmlImportScreen(
+                                libraryStore = libraryStore,
+                                onBack = { navController.popBackStack() },
+                                onImportAndOpenProject = { record ->
+                                    scope.launch {
+                                        val saved = localProjectStore.saveOrUpdate(
+                                            record.copy(id = if (record.id.startsWith("xml_")) record.id else "xml_${record.id}")
+                                        )
+                                        editorVm.loadLocalProject(context, saved)
+                                        navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                    }
+                                },
+                                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+
+                        composable(ProRoutes.EMOJI_STUDIO) {
+                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            CustomEmojiStudioScreen(
+                                store = emojiStore,
+                                onBack = { navController.popBackStack() },
+                                onAddStickerToEditor = { asset ->
+                                    editorVm.setProjectMode("VIDEO")
+                                    editorVm.addCustomEmojiStickerLayer(asset)
+                                    scope.launch { emojiStore.recordRecentlyUsed(asset.id) }
+                                    navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                },
+                                onCopyInlineToken = { token ->
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(token))
+                                    scope.launch { snackbarHostState.showSnackbar("Copied $token — paste in Text Studio") }
+                                },
+                                defaultEmojiStyle = emojiStylePref,
+                                onChangeEmojiStyle = { mode ->
+                                    scope.launch { prefs.setEmojiStyleMode(mode) }
+                                },
+                                onAddIosStickerToEditor = { entry ->
+                                    editorVm.setProjectMode("VIDEO")
+                                    editorVm.addIosEmojiStickerLayer(context, entry)
+                                    scope.launch { emojiStore.recordRecentlyUsed("ios:${entry.id}") }
+                                    navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                }
+                            )
+                        }
+
+                        composable(ProRoutes.AI_EDIT_DOCTOR) {
+                            val enabledCategories = remember(doctorCategoriesCsvPref) {
+                                val parsed = doctorCategoriesCsvPref
+                                    .split(",")
+                                    .mapNotNull { token ->
+                                        DoctorCategory.entries.firstOrNull { it.name == token.trim() }
+                                    }
+                                    .toSet()
+                                parsed.ifEmpty { DoctorCategory.entries.toSet() }
+                            }
+                            AiEditDoctorScreen(
+                                editorState = editorState,
+                                featuresStore = featuresStore,
+                                enabledCategories = enabledCategories,
+                                autoScanOnOpen = doctorAutoScanPref,
+                                allowAutoFix = doctorAllowAutoFixPref,
+                                onApplyFix = { fix ->
+                                    editorVm.applyDoctorFix(fix)
+                                    scope.launch { snackbarHostState.showSnackbar(fix.summary) }
+                                },
+                                onUndoLastFix = { editorVm.undo() },
+                                onJumpToTimelineMs = { ms ->
+                                    editorVm.seekToPosition(ms)
+                                    navController.navigate(ProRoutes.VIDEO_EDITOR)
+                                },
+                                onProceedToExport = { navController.navigate(ProRoutes.EXPORT) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ProRoutes.STYLE_DNA) {
+                            StyleDnaStudioScreen(
+                                store = styleDnaStore,
+                                editorState = editorState,
+                                defaultStyleId = defaultStyleDnaIdPref,
+                                onSetDefaultStyle = { id ->
+                                    scope.launch {
+                                        prefs.setDefaultStyleDnaId(id)
+                                        snackbarHostState.showSnackbar("Default Style DNA updated")
+                                    }
+                                },
+                                onApplyStyle = { profile, opts ->
+                                    val result = editorVm.applyStyleDna(profile, opts)
+                                    scope.launch { snackbarHostState.showSnackbar(result.appliedSummary) }
+                                    result
+                                },
+                                onUndo = { editorVm.undo() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ProRoutes.EMOTION_SYNC) {
+                            EmotionSyncStudioScreen(
+                                presetStore = emotionPresetStore,
+                                editorState = editorState,
+                                defaultEmotionId = defaultEmotionCategoryPref,
+                                autoAnalyzeText = emotionAutoAnalyzePref,
+                                beatSyncEnabled = emotionBeatSyncPref,
+                                defaultAnimationIntensity = emotionIntensityPref,
+                                defaultApplyGrade = emotionApplyGradePref,
+                                onApplySuggestions = { plan, selectedIds, applyGrade, applyTransitions ->
+                                    editorVm.applyEmotionSyncPlan(plan, selectedIds, applyGrade, applyTransitions)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Applied ${selectedIds.size} Emotion Sync suggestion(s)")
+                                    }
+                                },
+                                onUndo = { editorVm.undo() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ProRoutes.TIMELINE_TIME_MACHINE) {
+                            TimelineTimeMachineScreen(
+                                editorState = editorState,
+                                onRecordCheckpoint = { label ->
+                                    val entry = editorVm.recordTimeMachineCheckpoint(label = label, category = "MANUAL")
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Saved checkpoint \"${entry.label}\"")
+                                    }
+                                },
+                                onRestoreEntry = { entryId ->
+                                    val ok = editorVm.restoreHistoryEntry(entryId, context)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (ok) "Timeline restored (Undo available)" else "Unable to restore checkpoint"
+                                        )
+                                    }
+                                },
+                                onDeleteEntry = { entryId -> editorVm.deleteHistoryEntry(entryId) },
+                                onClearHistory = { editorVm.clearProjectHistory() },
+                                onUndo = { editorVm.undo(context) },
+                                onRedo = { editorVm.redo(context) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ProRoutes.MULTI_VERSION_STUDIO) {
+                            val activeRecord = editorVm.buildLocalProjectRecord()
+                            val parentId = activeRecord.id
+                            var versions by remember(parentId) {
+                                mutableStateOf(projectVersionStore.listVersions(parentId))
+                            }
+                            MultiVersionStudioScreen(
+                                editorState = editorState,
+                                versions = versions,
+                                onCreateVersion = { name, notes ->
+                                    val created = projectVersionStore.createVersion(
+                                        parentProjectId = parentId,
+                                        name = name,
+                                        notes = notes,
+                                        snapshot = editorVm.buildLocalProjectRecord()
+                                    )
+                                    versions = projectVersionStore.listVersions(parentId)
+                                    scope.launch { snackbarHostState.showSnackbar("Created \"${created.name}\"") }
+                                },
+                                onDuplicateVersion = { versionId ->
+                                    val copy = projectVersionStore.duplicateVersion(parentId, versionId)
+                                    versions = projectVersionStore.listVersions(parentId)
+                                    if (copy != null) {
+                                        scope.launch { snackbarHostState.showSnackbar("Duplicated as \"${copy.name}\"") }
+                                    }
+                                },
+                                onRenameVersion = { versionId, newName, newNotes ->
+                                    projectVersionStore.renameVersion(parentId, versionId, newName, newNotes)
+                                    versions = projectVersionStore.listVersions(parentId)
+                                    scope.launch { snackbarHostState.showSnackbar("Renamed version to \"$newName\"") }
+                                },
+                                onDeleteVersion = { versionId ->
+                                    projectVersionStore.deleteVersion(parentId, versionId)
+                                    versions = projectVersionStore.listVersions(parentId)
+                                    scope.launch { snackbarHostState.showSnackbar("Deleted version") }
+                                },
+                                onSwitchVersion = { versionId, autoBackup ->
+                                    val res = projectVersionStore.switchToVersion(
+                                        parentProjectId = parentId,
+                                        targetVersionId = versionId,
+                                        activeSnapshot = editorVm.buildLocalProjectRecord(),
+                                        backupActiveSnapshot = autoBackup
+                                    )
+                                    if (res != null) {
+                                        editorVm.loadLocalProject(context, res.targetVersion.snapshot)
+                                        versions = projectVersionStore.listVersions(parentId)
+                                        scope.launch {
+                                            val suffix = if (res.autoBackupVersion != null) " (active work backed up)" else ""
+                                            snackbarHostState.showSnackbar("Switched to \"${res.targetVersion.name}\"$suffix")
+                                        }
+                                    }
+                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }

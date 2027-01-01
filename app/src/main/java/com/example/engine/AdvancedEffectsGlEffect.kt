@@ -16,18 +16,101 @@ import androidx.media3.effect.GlShaderProgram
 import com.example.model.VideoEffectItem
 import com.example.model.VideoEffectType
 
+data class DeviceExportCapabilities(
+    val h264Supported: Boolean = true,
+    val hevcSupported: Boolean = false,
+    val aacSupported: Boolean = true,
+    val maxSupportedHeight: Int = 1080,
+    val supports60FpsAt1080p: Boolean = false,
+    val isFallbackEstimate: Boolean = false
+) {
+    fun isResolutionSupported(height: Int): Boolean = height <= maxSupportedHeight
+    fun isFpsSupported(height: Int, fps: Int): Boolean {
+        if (fps <= 30) return isResolutionSupported(height)
+        return isResolutionSupported(height) && supports60FpsAt1080p && height <= 1080
+    }
+}
+
 /**
  * Hardware codec capability checker used by the Export screen and VideoExportEngine.
  */
 object ExportCodecSupport {
-    fun isHevcEncodingSupported(): Boolean {
+    private fun findVideoEncoders(mimeType: String) =
+        try {
+            val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            codecList.codecInfos.filter { info ->
+                info.isEncoder && info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    fun isHevcEncodingSupported(): Boolean = findVideoEncoders("video/hevc").isNotEmpty()
+
+    fun isH264EncodingSupported(): Boolean = findVideoEncoders("video/avc").isNotEmpty()
+
+    fun isAudioEncodingSupported(mimeType: String = "audio/mp4a-latm"): Boolean {
         return try {
             val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             codecList.codecInfos.any { info ->
-                info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) }
+                info.isEncoder && info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
             }
         } catch (_: Exception) {
-            false
+            true
+        }
+    }
+
+    fun queryCapabilities(preferHevc: Boolean = false): DeviceExportCapabilities {
+        return try {
+            val h264Encoders = findVideoEncoders("video/avc")
+            val hevcEncoders = findVideoEncoders("video/hevc")
+            val aacOk = isAudioEncodingSupported()
+            val primaryMime = if (preferHevc && hevcEncoders.isNotEmpty()) "video/hevc" else "video/avc"
+            val encoders = if (primaryMime == "video/hevc") hevcEncoders else h264Encoders
+            if (encoders.isEmpty()) {
+                return DeviceExportCapabilities(
+                    h264Supported = true,
+                    hevcSupported = hevcEncoders.isNotEmpty(),
+                    aacSupported = aacOk,
+                    maxSupportedHeight = 1080,
+                    supports60FpsAt1080p = false,
+                    isFallbackEstimate = true
+                )
+            }
+            var maxHeight = 480
+            var fps60At1080 = false
+            for (info in encoders) {
+                val caps = runCatching { info.getCapabilitiesForType(primaryMime).videoCapabilities }.getOrNull() ?: continue
+                val supportedHeights = listOf(480, 720, 1080, 1440, 2160)
+                for (h in supportedHeights) {
+                    val w = ((h * 16f) / 9f).toInt()
+                    val portraitOk = runCatching { caps.isSizeSupported(h, w) }.getOrDefault(false)
+                    val landscapeOk = runCatching { caps.isSizeSupported(w, h) }.getOrDefault(false)
+                    if (portraitOk || landscapeOk) {
+                        if (h > maxHeight) maxHeight = h
+                    }
+                }
+                val ok60Landscape = runCatching { caps.areSizeAndRateSupported(1920, 1080, 60.0) }.getOrDefault(false)
+                val ok60Portrait = runCatching { caps.areSizeAndRateSupported(1080, 1920, 60.0) }.getOrDefault(false)
+                if (ok60Landscape || ok60Portrait) fps60At1080 = true
+            }
+            DeviceExportCapabilities(
+                h264Supported = h264Encoders.isNotEmpty(),
+                hevcSupported = hevcEncoders.isNotEmpty(),
+                aacSupported = aacOk,
+                maxSupportedHeight = maxHeight,
+                supports60FpsAt1080p = fps60At1080,
+                isFallbackEstimate = false
+            )
+        } catch (_: Exception) {
+            DeviceExportCapabilities(
+                h264Supported = true,
+                hevcSupported = false,
+                aacSupported = true,
+                maxSupportedHeight = 1080,
+                supports60FpsAt1080p = false,
+                isFallbackEstimate = true
+            )
         }
     }
 }
@@ -45,7 +128,11 @@ class AdvancedEffectsGlEffect(
     val effects: List<VideoEffectItem> = emptyList(),
     val vibrance: Float = 0f,
     val gamma: Float = 1f,
-    val globalBlurRadius: Float = 0f
+    val globalBlurRadius: Float = 0f,
+    val globalVignette: Float = 0f,
+    val globalSharpen: Float = 0f,
+    val globalGrain: Float = 0f,
+    val globalFade: Float = 0f
 ) : GlEffect {
 
     private val enabledSorted = effects.filter { it.enabled && it.intensity > 0.005f }.sortedBy { it.order }
@@ -59,14 +146,16 @@ class AdvancedEffectsGlEffect(
         ).coerceIn(0f, 1f)
 
     val motionBlurStrength: Float = sumIntensity(VideoEffectType.MOTION_BLUR).coerceIn(0f, 1f)
-    val sharpenStrength: Float = sumIntensity(VideoEffectType.SHARPEN).coerceIn(0f, 1f)
-    val vignetteStrength: Float = sumIntensity(VideoEffectType.VIGNETTE).coerceIn(0f, 1f)
+    val sharpenStrength: Float = (sumIntensity(VideoEffectType.SHARPEN) + globalSharpen.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    val vignetteStrength: Float = (sumIntensity(VideoEffectType.VIGNETTE) + globalVignette.coerceIn(0f, 1f)).coerceIn(0f, 1f)
     val glowStrength: Float = sumIntensity(VideoEffectType.GLOW).coerceIn(0f, 1f)
     val colorWashStrength: Float = sumIntensity(VideoEffectType.COLOR_WASH).coerceIn(0f, 1f)
-    val colorWashHex: Long = enabledSorted.lastOrNull { it.type == VideoEffectType.COLOR_WASH }?.paramHex ?: 0xFF8B6BFF
+    val colorWashHex: Long = enabledSorted.lastOrNull { it.type == VideoEffectType.COLOR_WASH }?.paramHex ?: 0xFFD58B72
 
     val effectiveVibrance: Float = (vibrance + sumIntensity(VideoEffectType.VIBRANCE) * 0.8f).coerceIn(-1f, 1f)
     val effectiveGamma: Float = (gamma + sumIntensity(VideoEffectType.GAMMA) * 0.6f).coerceIn(0.4f, 2.2f)
+    val effectiveGrain: Float = globalGrain.coerceIn(0f, 1f)
+    val effectiveFade: Float = globalFade.coerceIn(0f, 1f)
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
         return gaussianBlurStrength <= 0.005f &&
@@ -75,6 +164,8 @@ class AdvancedEffectsGlEffect(
             vignetteStrength <= 0.005f &&
             glowStrength <= 0.005f &&
             colorWashStrength <= 0.005f &&
+            effectiveGrain <= 0.005f &&
+            effectiveFade <= 0.005f &&
             kotlin.math.abs(effectiveVibrance) <= 0.005f &&
             kotlin.math.abs(effectiveGamma - 1f) <= 0.005f
     }
@@ -90,6 +181,8 @@ class AdvancedEffectsGlEffect(
             colorWashHex = colorWashHex,
             vibrance = effectiveVibrance,
             gamma = effectiveGamma,
+            grain = effectiveGrain,
+            fade = effectiveFade,
             useHdr = useHdr
         )
     }
@@ -117,6 +210,9 @@ class AdvancedEffectsGlEffect(
             uniform vec3 uWashColor;
             uniform float uVibrance;
             uniform float uGamma;
+            uniform float uGrain;
+            uniform float uFade;
+            uniform float uTimeSeed;
             varying vec2 vTexSamplingCoord;
 
             void main() {
@@ -126,16 +222,16 @@ class AdvancedEffectsGlEffect(
 
                 // 9-tap lightweight Gaussian approximation
                 if (uGaussianBlur > 0.005) {
-                    vec2 step = uTexelSize * (1.0 + uGaussianBlur * 5.0);
+                    vec2 texStep = uTexelSize * (1.0 + uGaussianBlur * 5.0);
                     vec3 acc = col * 0.24;
-                    acc += texture2D(uTexSampler, uv + vec2(step.x, 0.0)).rgb * 0.12;
-                    acc += texture2D(uTexSampler, uv - vec2(step.x, 0.0)).rgb * 0.12;
-                    acc += texture2D(uTexSampler, uv + vec2(0.0, step.y)).rgb * 0.12;
-                    acc += texture2D(uTexSampler, uv - vec2(0.0, step.y)).rgb * 0.12;
-                    acc += texture2D(uTexSampler, uv + vec2(step.x, step.y)).rgb * 0.07;
-                    acc += texture2D(uTexSampler, uv + vec2(-step.x, step.y)).rgb * 0.07;
-                    acc += texture2D(uTexSampler, uv + vec2(step.x, -step.y)).rgb * 0.07;
-                    acc += texture2D(uTexSampler, uv + vec2(-step.x, -step.y)).rgb * 0.07;
+                    acc += texture2D(uTexSampler, uv + vec2(texStep.x, 0.0)).rgb * 0.12;
+                    acc += texture2D(uTexSampler, uv - vec2(texStep.x, 0.0)).rgb * 0.12;
+                    acc += texture2D(uTexSampler, uv + vec2(0.0, texStep.y)).rgb * 0.12;
+                    acc += texture2D(uTexSampler, uv - vec2(0.0, texStep.y)).rgb * 0.12;
+                    acc += texture2D(uTexSampler, uv + vec2(texStep.x, texStep.y)).rgb * 0.07;
+                    acc += texture2D(uTexSampler, uv + vec2(-texStep.x, texStep.y)).rgb * 0.07;
+                    acc += texture2D(uTexSampler, uv + vec2(texStep.x, -texStep.y)).rgb * 0.07;
+                    acc += texture2D(uTexSampler, uv + vec2(-texStep.x, -texStep.y)).rgb * 0.07;
                     col = mix(col, acc, clamp(uGaussianBlur, 0.0, 1.0));
                 }
 
@@ -200,6 +296,19 @@ class AdvancedEffectsGlEffect(
                     col *= (1.0 - vig * clamp(uVignette * 0.85, 0.0, 0.9));
                 }
 
+                // Matte lifted blacks (film fade)
+                if (uFade > 0.005) {
+                    float lift = clamp(uFade * 0.24, 0.0, 0.24);
+                    col = mix(col, vec3(lift + 0.05) + col * (1.0 - lift), clamp(uFade * 0.85, 0.0, 0.85));
+                }
+
+                // Subtle organic analog film grain
+                if (uGrain > 0.005) {
+                    float n = fract(sin(dot(uv * 320.0 + vec2(uTimeSeed, uTimeSeed * 1.37), vec2(12.9898, 78.233))) * 43758.5453);
+                    float grainDelta = (n - 0.5) * uGrain * 0.14;
+                    col = clamp(col + vec3(grainDelta), 0.0, 1.0);
+                }
+
                 gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseSample.a);
             }
         """
@@ -226,6 +335,8 @@ private class AdvancedEffectsShaderProgram(
     colorWashHex: Long,
     private val vibrance: Float,
     private val gamma: Float,
+    private val grain: Float,
+    private val fade: Float,
     useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, /* texturePoolCapacity = */ 1) {
 
@@ -246,6 +357,9 @@ private class AdvancedEffectsShaderProgram(
             setFloatsUniform("uWashColor", AdvancedEffectsGlEffect.hexToNormalizedRgb(colorWashHex))
             setFloatUniform("uVibrance", vibrance)
             setFloatUniform("uGamma", gamma)
+            setFloatUniform("uGrain", grain)
+            setFloatUniform("uFade", fade)
+            setFloatUniform("uTimeSeed", 0f)
         }
     } catch (e: Exception) {
         throw VideoFrameProcessingException("Failed to initialize AdvancedEffects GPU shader", e)
@@ -262,6 +376,7 @@ private class AdvancedEffectsShaderProgram(
         try {
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatUniform("uTimeSeed", ((presentationTimeUs / 33_333L) % 97L).toFloat() * 0.73f)
             glProgram.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GlUtil.checkGlError()

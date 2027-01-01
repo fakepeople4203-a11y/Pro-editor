@@ -23,12 +23,17 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
+import com.example.engine.CaptionSegment
+import com.example.engine.UrduCaptionsEngine
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "AiStudioRepo"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val IMAGE_TIMEOUT_MS = 60_000L
+private const val AUDIO_TIMEOUT_MS = 60_000L
+private const val MAX_INLINE_AUDIO_BYTES = 20L * 1024L * 1024L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -41,6 +46,12 @@ data class AiColorSuggestion(
     val presetName: String,
     val summary: String,
     val grade: ColorGradeState
+)
+
+data class AiCaptionsResult(
+    val segments: List<CaptionSegment>,
+    val detectedLanguage: String,
+    val warning: String? = null
 )
 
 class AiStudioRepository {
@@ -89,6 +100,40 @@ class AiStudioRepository {
         Firebase.ai.generativeModel("gemini-3.5-flash-lite", gradeConfig(ThinkingLevel.MINIMAL))
     }
 
+    private val captionSegmentSchema = Schema.obj(
+        properties = mapOf(
+            "startMs" to Schema.integer(description = "Segment start time in milliseconds"),
+            "endMs" to Schema.integer(description = "Segment end time in milliseconds"),
+            "text" to Schema.string(description = "Transcribed caption line in requested script (Urdu Nastaliq Arabic script when Urdu is requested; NEVER Devanagari/Hindi)"),
+            "englishText" to Schema.string(description = "Optional concise English subtitle translation")
+        )
+    )
+
+    private val captionsResponseSchema = Schema.obj(
+        properties = mapOf(
+            "detectedLanguage" to Schema.string(description = "Detected spoken language name"),
+            "segments" to Schema.array(
+                items = captionSegmentSchema,
+                description = "Ordered list of timestamped subtitle segments"
+            )
+        )
+    )
+
+    private fun captionsConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = captionsResponseSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryCaptionsModel by lazy {
+        Firebase.ai.generativeModel("gemini-4-hydrogen", captionsConfig(ThinkingLevel.LOW))
+    }
+
+    private val fallbackCaptionsModel by lazy {
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", captionsConfig(ThinkingLevel.MINIMAL))
+    }
+
     private val imageModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
@@ -114,10 +159,11 @@ class AiStudioRepository {
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel = primaryTextModel,
         fallback: GenerativeModel = fallbackTextModel,
+        timeoutMs: Long = PRIMARY_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(timeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out; falling back", e)
@@ -127,7 +173,7 @@ class AiStudioRepository {
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary model transient failure; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return withTimeout(maxOf(FALLBACK_TIMEOUT_MS, timeoutMs)) { block(fallback) }
     }
 
     fun streamEditingAdvice(prompt: String): Flow<String> = flow {
@@ -152,7 +198,7 @@ class AiStudioRepository {
         val promptContent = content {
             image(scaled)
             text(
-                "You are a senior colorist inside Pro Editor by Yaseen Edits. " +
+                "You are a senior colorist inside Pro Editor by Yaseen EditX. " +
                     "Analyze lighting, subject mood, and color balance of this photo. " +
                     "Target look: $styleGoal. Return JSON color grading values."
             )
@@ -181,6 +227,106 @@ class AiStudioRepository {
             fade = json.optDouble("fade", 0.05).toFloat().coerceIn(0f, 0.4f)
         )
         return AiColorSuggestion(presetName, summary, grade)
+    }
+
+    /**
+     * Transcribes audio bytes into timestamped captions via Firebase AI Logic (Gemini multimodal).
+     * When targetLanguage is Urdu (or Punjabi in Urdu script), strictly instructs Arabic/Nastaliq script
+     * and flags any Devanagari characters instead of silently displaying Hindi.
+     */
+    suspend fun generateCaptionsFromAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        targetLanguage: String = "Urdu"
+    ): AiCaptionsResult {
+        if (audioBytes.isEmpty()) {
+            throw IllegalArgumentException("Selected audio file is empty.")
+        }
+        if (audioBytes.size.toLong() > MAX_INLINE_AUDIO_BYTES) {
+            throw IllegalArgumentException(
+                "Audio file exceeds 20 MB inline upload limit (${audioBytes.size / (1024 * 1024)} MB). Please trim or compress the clip first."
+            )
+        }
+        val safeMime = mimeType.ifBlank { "audio/mpeg" }
+        val isUrduMode = targetLanguage.equals("Urdu", ignoreCase = true) ||
+            targetLanguage.contains("Punjabi", ignoreCase = true)
+
+        val instruction = buildString {
+            append("Transcribe the spoken audio accurately into short, natural video subtitle segments with startMs and endMs timestamps in milliseconds. ")
+            if (isUrduMode) {
+                append("CRITICAL SCRIPT RULE: Output ALL caption 'text' strictly in Urdu Nastaliq (Arabic-Persian Unicode script, e.g. اردو). ")
+                append("NEVER output Hindi or Devanagari characters (U+0900..U+097F). ")
+                append("Also provide a concise English translation in 'englishText'. ")
+            } else if (targetLanguage.equals("Arabic", ignoreCase = true)) {
+                append("Output caption 'text' strictly in Arabic script and provide a concise English translation in 'englishText'. ")
+            } else {
+                append("Output caption 'text' in $targetLanguage. ")
+            }
+            append("Keep each subtitle segment concise (4–10 words). Do not invent dialogue if there is only music or silence.")
+        }
+
+        val promptContent = content {
+            inlineData(audioBytes, safeMime)
+            text(instruction)
+        }
+
+        val rawJson = runWithFallback(
+            primary = primaryCaptionsModel,
+            fallback = fallbackCaptionsModel,
+            timeoutMs = AUDIO_TIMEOUT_MS
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(promptContent).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        if (rawJson.isBlank()) {
+            throw IllegalStateException("Gemini returned empty caption output.")
+        }
+        val root = JSONObject(rawJson)
+        val detectedLang = root.optString("detectedLanguage", targetLanguage)
+        val arr = root.optJSONArray("segments") ?: JSONArray()
+        val parsed = mutableListOf<CaptionSegment>()
+        var devanagariFlagged = false
+
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val text = obj.optString("text", "").trim()
+            if (text.isBlank()) continue
+            if (isUrduMode && UrduCaptionsEngine.containsDevanagari(text)) {
+                devanagariFlagged = true
+            }
+            val startMs = obj.optLong("startMs", (i * 2500L)).coerceAtLeast(0L)
+            val endMs = obj.optLong("endMs", startMs + 2200L).coerceAtLeast(startMs + 350L)
+            val eng = obj.optString("englishText", "").trim()
+            val rtl = isUrduMode || targetLanguage.equals("Arabic", ignoreCase = true) ||
+                text.any { it in '\u0600'..'\u06FF' }
+            parsed.add(
+                CaptionSegment(
+                    startMs = startMs,
+                    endMs = endMs,
+                    text = text,
+                    englishText = eng,
+                    isRtl = rtl
+                )
+            )
+        }
+
+        if (parsed.isEmpty()) {
+            throw IllegalStateException("No speech segments were detected in this audio clip.")
+        }
+
+        val warning = if (devanagariFlagged) {
+            "Some segments contained Devanagari (Hindi) script. Please edit or regenerate to ensure pure Urdu Nastaliq script."
+        } else null
+
+        return AiCaptionsResult(
+            segments = parsed.sortedBy { it.startMs },
+            detectedLanguage = detectedLang,
+            warning = warning
+        )
     }
 
     suspend fun generateImage(prompt: String): Bitmap {

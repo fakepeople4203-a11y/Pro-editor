@@ -128,7 +128,7 @@ class CloudStudioViewModel(
                 durationMs = durationMs,
                 clipCount = clipCount,
                 mediaUri = mediaUri,
-                accentHex = if (projectType == "PHOTO") "#38BDF8" else "#8B6BFF",
+                accentHex = if (projectType == "PHOTO") "#67DCEB" else "#A78BFA",
                 adjustmentsSummary = adjustmentsSummary,
                 watermarkEnabled = watermarkEnabled
             )

@@ -23,7 +23,8 @@ object StorageUtils {
             File(context.filesDir, "local_projects_v1.json"),
             File(context.filesDir, "local_presets_v1.json"),
             File(context.filesDir, "recovery_snapshot_v1.json"),
-            File(context.filesDir, "pro_editor_presets_v2.json")
+            File(context.filesDir, "pro_editor_presets_v2.json"),
+            File(context.filesDir, "studio_library_v1.json")
         )
         return candidates.sumOf { if (it.exists() && it.isFile) it.length() else 0L }
     }

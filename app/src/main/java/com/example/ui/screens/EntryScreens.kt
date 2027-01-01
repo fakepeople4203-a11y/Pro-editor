@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,13 +24,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.PhoneIphone
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,15 +69,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.core.SocialAuthProvider
 import com.example.core.attemptAutoSignIn
+import com.example.core.checkPendingOAuthResult
 import com.example.core.onGoogleSignInClicked
+import com.example.core.signInWithOAuthProvider
+import com.example.ui.components.GlassCard
 import com.example.ui.components.GradientActionButton
-import com.example.ui.components.StudioAsyncAsset
-import com.example.ui.components.YaseenEditsCreatorBadge
+import com.example.ui.components.ProEditorLogoMark
+import com.example.ui.components.YaseenEditXCreatorBadge
+import com.example.ui.components.YaseenEditXCreatorMark
 import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CharcoalOutline
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ErrorRose
+import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TextPrimary
@@ -93,26 +105,7 @@ fun SplashScreen(onFinished: () -> Unit) {
         onFinished()
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioAsyncAsset(
-            resId = R.drawable.img_splash_hero_1798289423808,
-            contentDescription = "Pro Editor studio backdrop",
-            maxSizePx = 720,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            ObsidianBlack.copy(alpha = 0.72f),
-                            ObsidianBlack.copy(alpha = 0.58f),
-                            ObsidianBlack.copy(alpha = 0.95f)
-                        )
-                    )
-                )
-        )
+    Box(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -124,22 +117,13 @@ fun SplashScreen(onFinished: () -> Unit) {
             verticalArrangement = Arrangement.Center
         ) {
             Spacer(Modifier.weight(1f))
-            StudioAsyncAsset(
-                resId = R.drawable.ic_launcher_art_1798289423012,
-                contentDescription = "Pro Editor icon",
-                maxSizePx = 320,
-                modifier = Modifier
-                    .size(104.dp)
-                    .graphicsLayer {
-                        scaleX = logoScale.value
-                        scaleY = logoScale.value
-                    }
-                    .clip(RoundedCornerShape(28.dp))
-                    .border(
-                        2.dp,
-                        Brush.linearGradient(listOf(ElectricViolet, SkyCyan)),
-                        RoundedCornerShape(28.dp)
-                    )
+            ProEditorLogoMark(
+                size = 96.dp,
+                showContainer = true,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = logoScale.value
+                    scaleY = logoScale.value
+                }
             )
             Spacer(Modifier.height(24.dp))
             Text(
@@ -155,10 +139,10 @@ fun SplashScreen(onFinished: () -> Unit) {
                 color = TextSecondary
             )
             Spacer(Modifier.weight(1f))
-            YaseenEditsCreatorBadge()
+            YaseenEditXCreatorBadge()
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Crafted with precision by Yaseen Edits",
+                text = "Crafted with precision by Yaseen EditX",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -196,8 +180,8 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                 title = "AI Studio & Creator Community",
                 subtitle = "Unlock Gemini editing suggestions, photo-to-LUT analysis, runtime AI imagery, cloud-synced projects, and community showcases.",
                 icon = Icons.Default.AutoAwesome,
-                accent = Color(0xFFEAB308),
-                badge = "CREATED BY YASEEN EDITS"
+                accent = IndigoAccent,
+                badge = "CREATED BY YASEEN EDITX"
             )
         )
     }
@@ -205,18 +189,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
 
-    Box(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioAsyncAsset(
-            resId = R.drawable.img_splash_hero_1798289423808,
-            contentDescription = "",
-            maxSizePx = 720,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(ObsidianBlack.copy(alpha = 0.68f))
-        )
+    Box(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -229,7 +202,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                YaseenEditsCreatorBadge()
+                YaseenEditXCreatorBadge()
                 TextButton(
                     onClick = onComplete,
                     modifier = Modifier.testTag("onboarding_skip_button")
@@ -251,16 +224,16 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .size(120.dp)
-                            .clip(RoundedCornerShape(32.dp))
-                            .background(page.accent.copy(alpha = 0.14f))
-                            .border(1.5.dp, page.accent.copy(alpha = 0.55f), RoundedCornerShape(32.dp)),
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(page.accent.copy(alpha = 0.12f))
+                            .border(1.dp, page.accent.copy(alpha = 0.4f), RoundedCornerShape(28.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = page.icon,
                             contentDescription = page.title,
                             tint = page.accent,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(52.dp)
                         )
                     }
                     Spacer(Modifier.height(28.dp))
@@ -342,12 +315,29 @@ fun AuthScreen(
         }
     }
     var isLoading by remember { mutableStateOf(false) }
+    var activeProvider by remember { mutableStateOf<SocialAuthProvider?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var activeAuthJob by remember { mutableStateOf<Job?>(null) }
     val displayError = errorMessage ?: configWarning ?: if (credentialManager == null) {
         "Google Sign-In services are unavailable on this device."
     } else {
         null
+    }
+
+    LaunchedEffect(context) {
+        checkPendingOAuthResult(
+            context = context,
+            onAuthSuccess = { user ->
+                isLoading = false
+                activeProvider = null
+                onAuthSuccess(user)
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                activeProvider = null
+                errorMessage = msg
+            }
+        )
     }
 
     LaunchedEffect(credentialManager, configWarning) {
@@ -361,70 +351,80 @@ fun AuthScreen(
             onAuthSuccess = { user ->
                 activeAuthJob = null
                 isLoading = false
+                activeProvider = null
                 onAuthSuccess(user)
             },
             onUnauthenticated = {
                 activeAuthJob = null
                 isLoading = false
+                activeProvider = null
             },
             scope = scope,
             onAuthError = { msg ->
                 activeAuthJob = null
                 isLoading = false
+                activeProvider = null
                 errorMessage = msg
             }
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioAsyncAsset(
-            resId = R.drawable.img_splash_hero_1798289423808,
-            contentDescription = "",
-            maxSizePx = 720,
-            modifier = Modifier.fillMaxSize()
+    fun launchOAuth(provider: SocialAuthProvider) {
+        activeAuthJob?.cancel()
+        errorMessage = null
+        isLoading = true
+        activeProvider = provider
+        signInWithOAuthProvider(
+            context = context,
+            provider = provider,
+            onAuthSuccess = { user ->
+                isLoading = false
+                activeProvider = null
+                onAuthSuccess(user)
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                activeProvider = null
+                errorMessage = msg
+            },
+            onAuthCancelled = {
+                isLoading = false
+                activeProvider = null
+                errorMessage = "${provider.displayName} Sign-In was cancelled before completing."
+            }
         )
-        Box(
-            modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(ObsidianBlack.copy(0.68f), ObsidianBlack.copy(0.92f), ObsidianBlack)
-                )
-            )
-        )
+    }
 
+    Box(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Spacer(Modifier.weight(1f))
-            StudioAsyncAsset(
-                resId = R.drawable.ic_launcher_art_1798289423012,
-                contentDescription = "Pro Editor logo",
-                maxSizePx = 280,
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .border(1.5.dp, Brush.linearGradient(listOf(ElectricViolet, SkyCyan)), RoundedCornerShape(24.dp))
+            ProEditorLogoMark(
+                size = 84.dp,
+                showContainer = true
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = "PRO EDITOR",
                 style = MaterialTheme.typography.displayMedium,
                 color = TextPrimary,
                 letterSpacing = 2.sp
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = "Sign in to sync projects, save custom LUT presets, unlock AI studio credits, and share edits with the Creator Community.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
 
             AnimatedVisibility(
                 visible = displayError != null,
@@ -433,7 +433,7 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = ErrorRose.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ErrorRose.copy(alpha = 0.4f)),
+                    border = BorderStroke(0.9.dp, ErrorRose.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
                 ) {
                     Text(
@@ -446,107 +446,196 @@ fun AuthScreen(
                 }
             }
 
-            Button(
-                onClick = {
-                    val manager = credentialManager ?: run {
-                        errorMessage = "Google Sign-In services are unavailable on this device."
-                        return@Button
-                    }
-                    activeAuthJob?.cancel()
-                    errorMessage = null
-                    isLoading = true
-                    activeAuthJob = onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = manager,
-                        onAuthSuccess = { user ->
-                            activeAuthJob = null
-                            isLoading = false
-                            onAuthSuccess(user)
-                        },
-                        onAuthError = { msg ->
-                            activeAuthJob = null
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = { reason ->
-                            activeAuthJob = null
-                            isLoading = false
-                            errorMessage = if (!reason.isNullOrBlank()) {
-                                "Google Sign-In cancelled ($reason). If you selected an account, verify your APK's SHA-1 fingerprint is registered in Firebase Console."
-                            } else {
-                                "Google Sign-In was cancelled before completing."
-                            }
-                        }
-                    )
-                },
-                enabled = !isLoading,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TextPrimary,
-                    contentColor = ObsidianBlack
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("google_sign_in_button")
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(16.dp)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = ObsidianBlack,
-                        strokeWidth = 2.5.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Connecting Google Account...", fontWeight = FontWeight.SemiBold)
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.VerifiedUser,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Sign in with Google",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ObsidianBlack
+                        text = "Choose Sign-In Provider",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+
+                    Button(
+                        onClick = {
+                            val manager = credentialManager ?: run {
+                                errorMessage = "Google Sign-In services are unavailable on this device."
+                                return@Button
+                            }
+                            activeAuthJob?.cancel()
+                            errorMessage = null
+                            isLoading = true
+                            activeProvider = SocialAuthProvider.GOOGLE
+                            activeAuthJob = onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = manager,
+                                onAuthSuccess = { user ->
+                                    activeAuthJob = null
+                                    isLoading = false
+                                    activeProvider = null
+                                    onAuthSuccess(user)
+                                },
+                                onAuthError = { msg ->
+                                    activeAuthJob = null
+                                    isLoading = false
+                                    activeProvider = null
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = { reason ->
+                                    activeAuthJob = null
+                                    isLoading = false
+                                    activeProvider = null
+                                    errorMessage = if (!reason.isNullOrBlank()) {
+                                        "Google Sign-In cancelled ($reason). If you selected an account, verify your APK's SHA-1 fingerprint is registered in Firebase Console."
+                                    } else {
+                                        "Google Sign-In was cancelled before completing."
+                                    }
+                                }
+                            )
+                        },
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = TextPrimary,
+                            contentColor = ObsidianBlack
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isLoading && activeProvider == SocialAuthProvider.GOOGLE) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = ObsidianBlack,
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Connecting Google...", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "Google",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Continue with Google",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ObsidianBlack
+                            )
+                        }
+                    }
+
+                    SocialProviderGlassButton(
+                        label = if (isLoading && activeProvider == SocialAuthProvider.APPLE) "Connecting Apple..." else "Continue with Apple",
+                        icon = Icons.Default.PhoneIphone,
+                        enabled = !isLoading,
+                        isLoading = isLoading && activeProvider == SocialAuthProvider.APPLE,
+                        onClick = { launchOAuth(SocialAuthProvider.APPLE) },
+                        testTag = "apple_sign_in_button"
+                    )
+
+                    SocialProviderGlassButton(
+                        label = if (isLoading && activeProvider == SocialAuthProvider.FACEBOOK) "Connecting Facebook..." else "Continue with Facebook",
+                        icon = Icons.Default.AccountCircle,
+                        enabled = !isLoading,
+                        isLoading = isLoading && activeProvider == SocialAuthProvider.FACEBOOK,
+                        onClick = { launchOAuth(SocialAuthProvider.FACEBOOK) },
+                        testTag = "facebook_sign_in_button"
+                    )
+
+                    SocialProviderGlassButton(
+                        label = if (isLoading && activeProvider == SocialAuthProvider.MICROSOFT) "Connecting Microsoft..." else "Continue with Microsoft",
+                        icon = Icons.Default.Business,
+                        enabled = !isLoading,
+                        isLoading = isLoading && activeProvider == SocialAuthProvider.MICROSOFT,
+                        onClick = { launchOAuth(SocialAuthProvider.MICROSOFT) },
+                        testTag = "microsoft_sign_in_button"
+                    )
+
+                    Text(
+                        text = "Federated sign-in via Firebase Authentication. Pro Editor never stores your password. Apple, Facebook & Microsoft require provider activation in Firebase Console.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     )
                 }
             }
 
             Spacer(Modifier.height(14.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = CharcoalElevated.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, CharcoalOutline),
-                modifier = Modifier.fillMaxWidth()
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioAsyncAsset(
-                        resId = R.drawable.img_creator_logo_1798289425501,
-                        contentDescription = "Yaseen Edits creator logo",
-                        maxSizePx = 160,
-                        modifier = Modifier.size(40.dp).clip(CircleShape)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    YaseenEditXCreatorMark(size = 42.dp)
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "Created by Yaseen Edits",
+                            text = "Created by Yaseen EditX",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary
                         )
                         Text(
-                            text = "Secured via Google Sign-In & Cloud Rules Isolation",
+                            text = "Protected by Federated OAuth & Cloud Isolation",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun SocialProviderGlassButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = CharcoalElevated.copy(alpha = 0.72f),
+            contentColor = TextPrimary
+        ),
+        border = BorderStroke(1.dp, CharcoalOutline.copy(alpha = 0.9f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag(testTag)
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = TextPrimary,
+                strokeWidth = 2.dp
+            )
+            Spacer(Modifier.width(10.dp))
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary
+        )
     }
 }

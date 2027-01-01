@@ -6,8 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CustomTransformPreset
+import com.example.data.HistoryEntry
 import com.example.data.LocalProjectRecord
 import com.example.data.ProjectXmlCodec
+import com.example.data.TimelineTimeMachineStore
 import com.example.engine.KeyframeEngine
 import com.example.engine.MotionTrackerEngine
 import com.example.engine.PhotoProcessingEngine
@@ -36,6 +38,10 @@ import com.example.model.ShapeKind
 import com.example.model.SpeedRampPoint
 import com.example.model.StudioLayer
 import com.example.model.TextAnimationStyle
+import com.example.model.TextDirectionMode
+import com.example.model.TextInAnimation
+import com.example.model.TextLoopAnimation
+import com.example.model.TextOutAnimation
 import com.example.model.TextOverlayLayer
 import com.example.model.TextScriptFont
 import com.example.model.TracksMeta
@@ -66,7 +72,12 @@ data class EditorSnapshot(
     val selectedAudioId: String?,
     val tracksMeta: TracksMeta,
     val photoRotation: Int,
-    val photoFlipH: Boolean
+    val photoFlipH: Boolean,
+    val exportSettings: ExportSettings = ExportSettings(),
+    val historyEntryId: String = "hist_${UUID.randomUUID()}",
+    val historyLabel: String = "Edit Checkpoint",
+    val historyCategory: String = "EDIT",
+    val historyTimestampMs: Long = System.currentTimeMillis()
 )
 
 enum class TimelineTarget { VIDEO, AUDIO, LAYER }
@@ -113,11 +124,15 @@ data class EditorStudioUiState(
     val photoFlipH: Boolean = false,
     val collageBitmaps: List<Bitmap> = emptyList(),
     val collagePreview: Bitmap? = null,
-    // Undo / Redo & UX indicators
+    // Undo / Redo, Time Machine & UX indicators
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val timeMachineEntries: List<HistoryEntry> = emptyList(),
     val hasUnsavedChanges: Boolean = false,
     val isImportingMedia: Boolean = false,
+    val importProgressCurrent: Int = 0,
+    val importProgressTotal: Int = 0,
+    val importProgressLabel: String = "",
     val lastSavedAtMs: Long? = null,
     // Export
     val exportSettings: ExportSettings = ExportSettings(),
@@ -166,7 +181,21 @@ class EditorViewModel : ViewModel() {
     private var reverseJob: Job? = null
     private var trackingJob: Job? = null
 
-    private fun captureSnapshot(s: EditorStudioUiState): EditorSnapshot = EditorSnapshot(
+    private var timeMachineStore: TimelineTimeMachineStore? = null
+
+    fun attachTimeMachineStore(store: TimelineTimeMachineStore) {
+        timeMachineStore = store
+        val pid = _state.value.projectId
+        if (!pid.isNullOrBlank()) {
+            hydrateHistoryEntries(pid)
+        }
+    }
+
+    private fun captureSnapshot(
+        s: EditorStudioUiState,
+        label: String = "Edit Checkpoint",
+        category: String = "EDIT"
+    ): EditorSnapshot = EditorSnapshot(
         clips = s.clips,
         selectedClipId = s.selectedClipId,
         grade = s.grade,
@@ -179,18 +208,240 @@ class EditorViewModel : ViewModel() {
         selectedAudioId = s.selectedAudioId,
         tracksMeta = s.tracksMeta,
         photoRotation = s.photoRotation,
-        photoFlipH = s.photoFlipH
+        photoFlipH = s.photoFlipH,
+        exportSettings = s.exportSettings,
+        historyEntryId = "hist_${UUID.randomUUID()}",
+        historyLabel = label,
+        historyCategory = category,
+        historyTimestampMs = System.currentTimeMillis()
     )
 
-    private fun pushUndoSnapshot() {
-        undoStack.addLast(captureSnapshot(_state.value))
+    private fun buildHistoryEntryFromState(
+        s: EditorStudioUiState,
+        snap: EditorSnapshot
+    ): HistoryEntry {
+        val pid = s.projectId?.takeIf { it.isNotBlank() } ?: "draft_session"
+        return HistoryEntry(
+            id = snap.historyEntryId,
+            projectId = pid,
+            label = snap.historyLabel,
+            category = snap.historyCategory,
+            timestampMs = snap.historyTimestampMs,
+            clipCount = snap.clips.size,
+            layerCount = snap.layers.size,
+            audioCount = snap.audioTracks.size,
+            durationMs = maxOf(
+                snap.clips.maxOfOrNull { it.startOffsetMs + it.trimmedDurationMs } ?: 0L,
+                snap.layers.maxOfOrNull { it.endMs } ?: 0L,
+                snap.audioTracks.maxOfOrNull { it.startOffsetMs + it.trimmedDurationMs } ?: 0L
+            ),
+            aspectRatioLabel = snap.aspectRatio.label,
+            gradePreset = snap.grade.presetName,
+            snapshot = buildLocalProjectRecordFromSnapshot(pid, s, snap)
+        )
+    }
+
+    private fun buildLocalProjectRecordFromSnapshot(
+        pid: String,
+        s: EditorStudioUiState,
+        snap: EditorSnapshot
+    ): LocalProjectRecord {
+        return LocalProjectRecord(
+            id = pid,
+            title = s.projectTitle.trim().ifBlank { "Untitled Edit" },
+            projectType = s.projectType,
+            aspectRatio = snap.aspectRatio.label,
+            durationMs = maxOf(
+                snap.clips.maxOfOrNull { it.startOffsetMs + it.trimmedDurationMs } ?: 0L,
+                snap.layers.maxOfOrNull { it.endMs } ?: 0L,
+                snap.audioTracks.maxOfOrNull { it.startOffsetMs + it.trimmedDurationMs } ?: 0L
+            ),
+            clipCount = snap.clips.size.toLong(),
+            mediaUri = snap.clips.firstOrNull { it.id == snap.selectedClipId }?.uri?.toString()
+                ?: snap.clips.firstOrNull()?.uri?.toString()
+                ?: s.photoUri?.toString().orEmpty(),
+            accentHex = if (s.projectType == "PHOTO") "#67DCEB" else "#A78BFA",
+            adjustmentsSummary = snap.grade.summary(),
+            watermarkEnabled = snap.exportSettings.includeCreatorWatermark,
+            clips = snap.clips,
+            grade = snap.grade,
+            textLayers = snap.textLayers,
+            audioTracks = snap.audioTracks,
+            keyframes = s.keyframes,
+            photoUri = s.photoUri?.toString().orEmpty(),
+            photoRotation = snap.photoRotation,
+            photoFlipH = snap.photoFlipH,
+            pipOverlayUri = s.pipOverlayUri?.toString().orEmpty(),
+            selectedSticker = s.selectedSticker,
+            removeVideoAudio = s.removeVideoAudio,
+            exportSettings = snap.exportSettings,
+            layers = snap.layers,
+            tracksMeta = snap.tracksMeta,
+            customCanvas = snap.customCanvas
+        )
+    }
+
+    private fun pushUndoSnapshot(label: String = "Edit Checkpoint", category: String = "EDIT") {
+        val current = _state.value
+        val snap = captureSnapshot(current, label = label, category = category)
+        undoStack.addLast(snap)
         if (undoStack.size > 40) undoStack.removeFirst()
         redoStack.clear()
+        val entry = buildHistoryEntryFromState(current, snap)
+        val mergedHistory = (listOf(entry) + current.timeMachineEntries.filterNot { it.id == entry.id })
+            .take(TimelineTimeMachineStore.MAX_ENTRIES_PER_PROJECT)
+        val store = timeMachineStore
+        if (store != null && !current.projectId.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { store.appendEntry(entry) }
+            }
+        }
         _state.update {
             it.copy(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = false,
-                hasUnsavedChanges = true
+                hasUnsavedChanges = true,
+                timeMachineEntries = mergedHistory
+            )
+        }
+    }
+
+    /** Public labeled checkpoint helper for Timeline Time Machine and manual save points. */
+    fun recordTimeMachineCheckpoint(
+        label: String,
+        category: String = "MANUAL",
+        persistImmediately: Boolean = true
+    ): HistoryEntry {
+        val cur = _state.value
+        val resolvedProjectId = cur.projectId?.takeIf { it.isNotBlank() } ?: "local_${UUID.randomUUID()}"
+        if (cur.projectId != resolvedProjectId) {
+            _state.update { it.copy(projectId = resolvedProjectId) }
+        }
+        val stateWithId = _state.value
+        val snap = captureSnapshot(stateWithId, label = label.trim().ifBlank { "Manual Checkpoint" }, category = category)
+        undoStack.addLast(snap)
+        if (undoStack.size > 40) undoStack.removeFirst()
+        redoStack.clear()
+        val entry = buildHistoryEntryFromState(stateWithId, snap)
+        val merged = (listOf(entry) + stateWithId.timeMachineEntries.filterNot { it.id == entry.id })
+            .take(TimelineTimeMachineStore.MAX_ENTRIES_PER_PROJECT)
+        if (persistImmediately) {
+            runCatching { timeMachineStore?.appendEntry(entry) }
+        }
+        _state.update {
+            it.copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = false,
+                timeMachineEntries = merged,
+                statusMessage = "Saved checkpoint: ${entry.label}"
+            )
+        }
+        return entry
+    }
+
+    fun hydrateHistoryEntries(projectId: String) {
+        val store = timeMachineStore ?: return
+        val loaded = runCatching { store.listEntries(projectId) }.getOrDefault(emptyList())
+        _state.update { it.copy(timeMachineEntries = loaded) }
+    }
+
+    /**
+     * Safely restores a Timeline Time Machine entry by ID.
+     * Pushes the current state onto the undo stack first so restoring is itself 100% undoable.
+     */
+    fun restoreHistoryEntry(entryId: String, context: Context? = null): Boolean {
+        val current = _state.value
+        val entry = current.timeMachineEntries.firstOrNull { it.id == entryId } ?: run {
+            _state.update { it.copy(statusMessage = "History entry could not be found.") }
+            return false
+        }
+        val inMemorySnap = undoStack.firstOrNull { it.historyEntryId == entryId }
+            ?: redoStack.firstOrNull { it.historyEntryId == entryId }
+        val persistedSnap = entry.snapshot
+
+        if (inMemorySnap == null && persistedSnap == null) {
+            _state.update { it.copy(statusMessage = "This checkpoint is corrupted or missing snapshot data.") }
+            return false
+        }
+
+        // Save active state first so the user can always Undo back from a Time Machine jump.
+        pushUndoSnapshot(label = "Before Restoring \"${entry.label.take(24)}\"", category = "RESTORE")
+
+        if (inMemorySnap != null) {
+            _state.update {
+                it.copy(
+                    clips = inMemorySnap.clips,
+                    selectedClipId = inMemorySnap.selectedClipId ?: inMemorySnap.clips.firstOrNull()?.id,
+                    grade = inMemorySnap.grade,
+                    aspectRatio = inMemorySnap.aspectRatio,
+                    customCanvas = inMemorySnap.customCanvas,
+                    textLayers = inMemorySnap.textLayers,
+                    layers = inMemorySnap.layers,
+                    selectedLayerId = inMemorySnap.selectedLayerId ?: inMemorySnap.layers.lastOrNull()?.id,
+                    audioTracks = inMemorySnap.audioTracks,
+                    selectedAudioId = inMemorySnap.selectedAudioId ?: inMemorySnap.audioTracks.firstOrNull()?.id,
+                    tracksMeta = inMemorySnap.tracksMeta,
+                    photoRotation = inMemorySnap.photoRotation,
+                    photoFlipH = inMemorySnap.photoFlipH,
+                    exportSettings = inMemorySnap.exportSettings,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                    hasUnsavedChanges = true,
+                    statusMessage = "Restored \"${entry.label}\" (Undo available)"
+                )
+            }
+        } else if (persistedSnap != null) {
+            val parsedRatio = AspectRatioOption.entries.firstOrNull { it.label == persistedSnap.aspectRatio }
+                ?: AspectRatioOption.PORTRAIT_9_16
+            _state.update {
+                it.copy(
+                    clips = persistedSnap.clips,
+                    selectedClipId = persistedSnap.clips.firstOrNull()?.id,
+                    grade = persistedSnap.grade,
+                    aspectRatio = parsedRatio,
+                    customCanvas = persistedSnap.customCanvas,
+                    textLayers = persistedSnap.textLayers.ifEmpty { syncLegacyTextLayers(persistedSnap.layers) },
+                    layers = persistedSnap.layers,
+                    selectedLayerId = persistedSnap.layers.lastOrNull()?.id,
+                    audioTracks = persistedSnap.audioTracks,
+                    selectedAudioId = persistedSnap.audioTracks.firstOrNull()?.id,
+                    tracksMeta = persistedSnap.tracksMeta,
+                    photoRotation = persistedSnap.photoRotation,
+                    photoFlipH = persistedSnap.photoFlipH,
+                    exportSettings = persistedSnap.exportSettings,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                    hasUnsavedChanges = true,
+                    statusMessage = "Restored \"${entry.label}\" (Undo available)"
+                )
+            }
+        }
+        if (context != null) rerenderPhotoPreview(context)
+        return true
+    }
+
+    fun deleteHistoryEntry(entryId: String) {
+        val pid = _state.value.projectId
+        if (!pid.isNullOrBlank()) {
+            runCatching { timeMachineStore?.deleteEntry(pid, entryId) }
+        }
+        _state.update { cur ->
+            cur.copy(
+                timeMachineEntries = cur.timeMachineEntries.filterNot { it.id == entryId },
+                statusMessage = "Removed history checkpoint"
+            )
+        }
+    }
+
+    fun clearProjectHistory() {
+        val pid = _state.value.projectId
+        if (!pid.isNullOrBlank()) {
+            runCatching { timeMachineStore?.clearProjectHistory(pid) }
+        }
+        _state.update {
+            it.copy(
+                timeMachineEntries = emptyList(),
+                statusMessage = "Cleared Time Machine history"
             )
         }
     }
@@ -262,6 +513,7 @@ class EditorViewModel : ViewModel() {
                 tracksMeta = prev.tracksMeta,
                 photoRotation = prev.photoRotation,
                 photoFlipH = prev.photoFlipH,
+                exportSettings = prev.exportSettings,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 statusMessage = "Undid last change"
@@ -289,6 +541,7 @@ class EditorViewModel : ViewModel() {
                 tracksMeta = next.tracksMeta,
                 photoRotation = next.photoRotation,
                 photoFlipH = next.photoFlipH,
+                exportSettings = next.exportSettings,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 statusMessage = "Redid change"
@@ -299,6 +552,10 @@ class EditorViewModel : ViewModel() {
 
     fun clearStatusMessage() {
         _state.update { it.copy(statusMessage = null) }
+    }
+
+    fun postStatusMessage(message: String) {
+        _state.update { it.copy(statusMessage = message) }
     }
 
     fun setProjectTitle(title: String) {
@@ -372,14 +629,53 @@ class EditorViewModel : ViewModel() {
         )
     }
 
-    fun addShapeLayer(kind: ShapeKind, colorHex: Long = 0xFF8B6BFF) {
+    fun addCustomEmojiStickerLayer(asset: com.example.data.CustomEmojiAsset) {
+        val localUri = asset.filePath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let {
+            Uri.fromFile(java.io.File(it))
+        }
+        val glyphFallback = asset.unicodeGlyph.ifBlank { asset.name }
+        addStudioLayer(
+            StudioLayer(
+                name = asset.name.take(18),
+                type = LayerType.STICKER,
+                stickerText = glyphFallback,
+                imageUri = localUri,
+                posX = 0.5f,
+                posY = 0.36f,
+                fontSizeSp = if (localUri != null) 56f else 44f,
+                backgroundPill = localUri == null && asset.unicodeGlyph.isBlank(),
+                strokeWidthDp = 0f,
+                strokeColorHex = 0xFFFFFFFF
+            )
+        )
+    }
+
+    fun addIosEmojiStickerLayer(context: Context, entry: com.example.data.IosEmojiEntry) {
+        val pngFile = com.example.engine.IosStyleEmojiRenderer.exportToLocalPng(context, entry, 192)
+        addStudioLayer(
+            StudioLayer(
+                name = entry.name.take(18),
+                type = LayerType.STICKER,
+                stickerText = entry.unicodeGlyph,
+                imageUri = Uri.fromFile(pngFile),
+                posX = 0.5f,
+                posY = 0.36f,
+                fontSizeSp = 56f,
+                backgroundPill = false,
+                strokeWidthDp = 0f,
+                emojiStyle = "IOS_INSPIRED"
+            )
+        )
+    }
+
+    fun addShapeLayer(kind: ShapeKind, colorHex: Long = 0xFFA78BFA) {
         addStudioLayer(
             StudioLayer(
                 name = kind.label,
                 type = LayerType.SHAPE,
                 shapeKind = kind,
                 colorHex = colorHex,
-                gradientEndHex = if (kind == ShapeKind.ARROW || kind == ShapeKind.PILL) 0xFF38BDF8 else null,
+                gradientEndHex = if (kind == ShapeKind.ARROW || kind == ShapeKind.PILL) 0xFF67DCEB else null,
                 widthFraction = if (kind == ShapeKind.LINE) 0.6f else 0.3f,
                 heightFraction = if (kind == ShapeKind.LINE) 0.04f else 0.16f,
                 posX = 0.5f,
@@ -714,43 +1010,113 @@ class EditorViewModel : ViewModel() {
     }
 
     fun importVideoUri(context: Context, uri: Uri) {
+        importVideoUris(context, listOf(uri))
+    }
+
+    fun importVideoUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(isImportingMedia = true, statusMessage = "Importing clip metadata...") }
-            try {
-                val meta = withContext(Dispatchers.IO) {
-                    VideoExportEngine.extractVideoMetadata(context, uri)
-                }
-                pushUndoSnapshot()
-                val clipNum = _state.value.clips.size + 1
-                val startOffset = _state.value.clips.sumOf { it.trimmedDurationMs }
-                val newClip = VideoClipItem(
-                    uri = uri,
-                    label = "Clip $clipNum",
-                    originalDurationMs = meta.durationMs,
-                    trimStartMs = 0L,
-                    trimEndMs = meta.durationMs,
-                    startOffsetMs = startOffset,
-                    rotationDegrees = 0
+            val total = uris.size
+            val importedClips = mutableListOf<VideoClipItem>()
+            val failedNames = mutableListOf<String>()
+            var runningOffset = _state.value.clips.sumOf { it.trimmedDurationMs }
+            val startIndex = _state.value.clips.size
+
+            _state.update {
+                it.copy(
+                    isImportingMedia = true,
+                    importProgressCurrent = 0,
+                    importProgressTotal = total,
+                    importProgressLabel = if (total == 1) "Reading clip metadata..." else "Preparing $total videos...",
+                    statusMessage = null
                 )
+            }
+
+            uris.forEachIndexed { idx, uri ->
+                val displayName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    queryDisplayName(context, uri).ifBlank { "Clip ${startIndex + importedClips.size + 1}" }
+                }
                 _state.update {
                     it.copy(
-                        projectType = "VIDEO",
-                        clips = it.clips + newClip,
-                        selectedClipId = newClip.id,
-                        isImportingMedia = false,
-                        hasUnsavedChanges = true,
-                        statusMessage = "Imported ${newClip.label} (${formatDuration(meta.durationMs)})"
+                        importProgressCurrent = idx + 1,
+                        importProgressTotal = total,
+                        importProgressLabel = "Importing ${idx + 1}/$total: ${displayName.take(26)}"
                     )
                 }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        isImportingMedia = false,
-                        statusMessage = "Could not import video: ${e.localizedMessage ?: "unsupported file"}"
-                    )
+                val probe = withContext(Dispatchers.IO) {
+                    VideoExportEngine.probeVideoMetadata(context, uri)
+                }
+                probe.fold(
+                    onSuccess = { meta ->
+                        val cleanLabel = displayName.substringBeforeLast('.').take(28).ifBlank { "Clip ${startIndex + importedClips.size + 1}" }
+                        val clip = VideoClipItem(
+                            uri = uri,
+                            label = cleanLabel,
+                            originalDurationMs = meta.durationMs,
+                            trimStartMs = 0L,
+                            trimEndMs = meta.durationMs,
+                            startOffsetMs = runningOffset,
+                            rotationDegrees = 0
+                        )
+                        runningOffset += clip.trimmedDurationMs
+                        importedClips.add(clip)
+                    },
+                    onFailure = {
+                        failedNames.add(displayName.take(20))
+                    }
+                )
+            }
+
+            if (importedClips.isNotEmpty()) {
+                pushUndoSnapshot()
+            }
+            val msg = when {
+                importedClips.isEmpty() ->
+                    "No videos imported. Unsupported or unreadable file(s): ${failedNames.joinToString(", ")}"
+                failedNames.isEmpty() && importedClips.size == 1 ->
+                    "Imported ${importedClips.first().label} (${formatDuration(importedClips.first().originalDurationMs)})"
+                failedNames.isEmpty() ->
+                    "Imported ${importedClips.size} videos (${formatDuration(importedClips.sumOf { it.trimmedDurationMs })} added)"
+                else ->
+                    "Imported ${importedClips.size} video(s); skipped ${failedNames.size} unsupported: ${failedNames.joinToString(", ")}"
+            }
+            _state.update {
+                it.copy(
+                    projectType = if (importedClips.isNotEmpty()) "VIDEO" else it.projectType,
+                    clips = if (importedClips.isNotEmpty()) it.clips + importedClips else it.clips,
+                    selectedClipId = importedClips.firstOrNull()?.id ?: it.selectedClipId,
+                    isImportingMedia = false,
+                    importProgressCurrent = 0,
+                    importProgressTotal = 0,
+                    importProgressLabel = "",
+                    hasUnsavedChanges = it.hasUnsavedChanges || importedClips.isNotEmpty(),
+                    statusMessage = msg
+                )
+            }
+        }
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String {
+        var name = ""
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) name = cursor.getString(idx).orEmpty()
                 }
             }
         }
+        return name.ifBlank { uri.lastPathSegment?.substringAfterLast('/').orEmpty() }
     }
 
     private fun timelineSnapCandidates(excludeId: String): List<Long> {
@@ -1320,6 +1686,19 @@ class EditorViewModel : ViewModel() {
         }
     }
 
+    fun setSelectedClipVolume(volume: Float, recordUndo: Boolean = false) {
+        val target = _state.value.selectedClip ?: return
+        if (recordUndo) pushUndoSnapshot()
+        val clamped = volume.coerceIn(0f, 1f)
+        _state.update { s ->
+            s.copy(
+                clips = s.clips.map { c ->
+                    if (c.id == target.id) c.copy(volume = clamped, muted = clamped <= 0.001f) else c
+                }
+            )
+        }
+    }
+
     fun setSelectedClipTransition(transition: TransitionStyle) {
         val target = _state.value.selectedClip ?: return
         pushUndoSnapshot()
@@ -1424,31 +1803,81 @@ class EditorViewModel : ViewModel() {
         pushUndoSnapshot()
         val isRtl = template.defaultCaption.any { it in '\u0600'..'\u06FF' }
         val font = when {
-            template.title.contains("Urdu", true) -> TextScriptFont.URDU
             template.title.contains("Arabic", true) -> TextScriptFont.ARABIC
+            isRtl || template.title.contains("Urdu", true) || template.title.contains("Punjabi", true) -> TextScriptFont.URDU
             else -> TextScriptFont.DISPLAY
         }
-        val studioLayer = StudioLayer(
-            name = template.defaultCaption.take(18),
-            type = LayerType.TEXT,
-            text = template.defaultCaption,
-            font = font,
-            animation = TextAnimationStyle.SLIDE_UP,
-            isRtl = isRtl,
-            gradientEndHex = 0xFF38BDF8,
-            posX = 0.5f,
-            posY = 0.72f,
-            zIndex = 0
-        )
-        _state.update {
-            it.copy(
-                projectTitle = template.title,
+        val transitionStyle = when (template.category) {
+            "Dark", "Poetry", "Nostalgic" -> TransitionStyle.FADE_BLACK
+            "Music Video", "TikTok" -> TransitionStyle.ZOOM_IN
+            else -> TransitionStyle.CROSS_DISSOLVE
+        }
+        val inAnim = when (template.category) {
+            "Poetry", "Nostalgic", "Dark" -> TextInAnimation.BLUR_REVEAL
+            "Music Video", "TikTok" -> TextInAnimation.POP
+            else -> TextInAnimation.SLIDE_UP
+        }
+        _state.update { current ->
+            val maxDur = current.totalDurationMs.coerceAtLeast(8_000L)
+            val studioLayer = StudioLayer(
+                name = template.defaultCaption.take(18),
+                type = LayerType.TEXT,
+                text = template.defaultCaption,
+                font = font,
+                animation = TextAnimationStyle.SLIDE_UP,
+                inAnimation = inAnim,
+                outAnimation = TextOutAnimation.FADE_OUT,
+                loopAnimation = if (template.category == "Poetry") TextLoopAnimation.FLOAT else TextLoopAnimation.NONE,
+                isRtl = isRtl,
+                textDirection = if (isRtl) TextDirectionMode.RTL else TextDirectionMode.AUTO,
+                colorHex = 0xFFF2EEE7,
+                gradientEndHex = 0xFFD58B72,
+                outlineEnabled = true,
+                shadowEnabled = true,
+                startMs = 0L,
+                endMs = maxDur,
+                posX = 0.5f,
+                posY = 0.72f,
+                zIndex = nextZIndex(current.layers)
+            )
+            val updatedClips = current.clips.mapIndexed { idx, clip ->
+                if (idx == 0) clip else clip.copy(
+                    transition = transitionStyle,
+                    transitionDurationMs = 450L
+                )
+            }
+            val updatedLayers = current.layers.filterNot { it.type == LayerType.TEXT && it.name.startsWith("Cap ") } + studioLayer
+            val finalLayers = if (current.clips.isEmpty()) listOf(studioLayer) else updatedLayers
+            current.copy(
+                projectTitle = if (current.clips.isEmpty()) template.title else current.projectTitle,
                 aspectRatio = template.aspectRatio,
                 grade = template.filterPreset.grade,
-                layers = listOf(studioLayer),
+                clips = updatedClips,
+                layers = finalLayers,
                 selectedLayerId = studioLayer.id,
-                textLayers = listOf(studioLayer.toTextOverlayLayer()),
-                statusMessage = "Loaded template: ${template.title}"
+                textLayers = syncLegacyTextLayers(finalLayers),
+                statusMessage = if (current.clips.isNotEmpty()) {
+                    "Applied ${template.title} (preserved ${current.clips.size} clip(s))"
+                } else {
+                    "Loaded template: ${template.title}"
+                }
+            )
+        }
+        if (context != null) rerenderPhotoPreview(context)
+    }
+
+    fun addStudioLayersBatch(newLayers: List<StudioLayer>, context: Context? = null) {
+        if (newLayers.isEmpty()) return
+        pushUndoSnapshot()
+        _state.update { current ->
+            val maxZ = nextZIndex(current.layers)
+            val reindexed = newLayers.mapIndexed { idx, layer -> layer.copy(zIndex = maxZ + idx) }
+            val updated = current.layers + reindexed
+            current.copy(
+                layers = updated,
+                textLayers = syncLegacyTextLayers(updated),
+                selectedLayerId = reindexed.last().id,
+                statusMessage = "Added ${reindexed.size} caption layers to timeline"
             )
         }
         if (context != null) rerenderPhotoPreview(context)
@@ -1700,7 +2129,7 @@ class EditorViewModel : ViewModel() {
                     widthFraction = 0.34f,
                     heightFraction = 0.22f,
                     strokeWidthDp = 2f,
-                    strokeColorHex = 0xFF38BDF8,
+                    strokeColorHex = 0xFFD58B72,
                     cornerRadiusDp = 12f
                 )
             )
@@ -1714,6 +2143,10 @@ class EditorViewModel : ViewModel() {
 
     fun toggleRemoveVideoAudio() {
         _state.update { it.copy(removeVideoAudio = !it.removeVideoAudio) }
+    }
+
+    fun setRemoveVideoAudio(remove: Boolean) {
+        _state.update { it.copy(removeVideoAudio = remove) }
     }
 
     fun setPlayheadMs(ms: Long) {
@@ -1823,6 +2256,7 @@ class EditorViewModel : ViewModel() {
 
     fun startExport(context: Context, onSuccessNotify: (String) -> Unit = {}) {
         val s = _state.value
+        if (s.exportState is ExportUiState.Exporting) return
         if (s.exportSettings.format == "MP4") {
             if (s.clips.isEmpty()) {
                 _state.update { it.copy(exportState = ExportUiState.Error("Import a video clip before exporting MP4.")) }
@@ -1873,7 +2307,9 @@ class EditorViewModel : ViewModel() {
                     } else {
                         val maxW = when (s.exportSettings.resolutionHeight) {
                             2160 -> 2160
+                            1440 -> 1440
                             720 -> 1080
+                            480 -> 720
                             else -> 1440
                         }
                         PhotoProcessingEngine.renderEditedBitmap(
@@ -1953,7 +2389,7 @@ class EditorViewModel : ViewModel() {
             durationMs = s.totalDurationMs,
             clipCount = s.clips.size.toLong(),
             mediaUri = s.selectedClip?.uri?.toString() ?: s.photoUri?.toString().orEmpty(),
-            accentHex = if (s.projectType == "PHOTO") "#38BDF8" else "#8B6BFF",
+            accentHex = if (s.projectType == "PHOTO") "#67DCEB" else "#A78BFA",
             adjustmentsSummary = s.grade.summary(),
             watermarkEnabled = s.exportSettings.includeCreatorWatermark,
             clips = s.clips,
@@ -2054,6 +2490,7 @@ class EditorViewModel : ViewModel() {
                 exportSettings = record.exportSettings,
                 hasUnsavedChanges = false,
                 lastSavedAtMs = record.updatedAtMs,
+                timeMachineEntries = runCatching { timeMachineStore?.listEntries(record.id) }.getOrNull().orEmpty(),
                 statusMessage = "Opened \"${record.title}\""
             )
         }
@@ -2218,7 +2655,7 @@ class EditorViewModel : ViewModel() {
         setSelectedClipSpeedRamp(updated, recordUndo = true)
     }
 
-    fun addEffectToSelectedClip(type: VideoEffectType, intensity: Float = 0.5f, paramHex: Long = 0xFF8B6BFF) {
+    fun addEffectToSelectedClip(type: VideoEffectType, intensity: Float = 0.5f, paramHex: Long = 0xFFD58B72) {
         val clip = _state.value.selectedClip ?: return
         pushUndoSnapshot()
         val nextOrder = (clip.effects.maxOfOrNull { it.order } ?: -1) + 1
@@ -2433,6 +2870,89 @@ class EditorViewModel : ViewModel() {
             )
             _state.update { it.copy(statusMessage = "Applied transform \"${preset.name}\" to clip") }
         }
+    }
+
+    /** Applies a safe AI Edit Doctor fix inside an undo snapshot so nothing is ever destructive. */
+    fun applyDoctorFix(result: com.example.engine.DoctorFixResult) {
+        if (!result.applied) return
+        pushUndoSnapshot()
+        _state.update { s ->
+            s.copy(
+                clips = result.clips,
+                layers = result.layers,
+                textLayers = syncLegacyTextLayers(result.layers),
+                audioTracks = result.audioTracks,
+                exportSettings = result.exportSettings,
+                statusMessage = result.summary
+            )
+        }
+    }
+
+    /** Applies selected Style DNA properties compatibly inside an undo snapshot. */
+    fun applyStyleDna(
+        profile: com.example.data.StyleDnaProfile,
+        options: com.example.data.StyleDnaApplicationOptions
+    ): com.example.data.StyleDnaApplyResult {
+        val cur = _state.value
+        val result = com.example.data.StyleDnaAnalyzer.applyStyle(
+            profile = profile,
+            options = options,
+            clips = cur.clips,
+            layers = cur.layers,
+            audioTracks = cur.audioTracks,
+            currentGrade = cur.grade,
+            currentAspectRatio = cur.aspectRatio
+        )
+        pushUndoSnapshot()
+        _state.update { s ->
+            s.copy(
+                clips = result.clips,
+                layers = result.layers,
+                textLayers = syncLegacyTextLayers(result.layers),
+                audioTracks = result.audioTracks,
+                grade = result.grade,
+                aspectRatio = result.aspectRatio,
+                statusMessage = result.appliedSummary
+            )
+        }
+        return result
+    }
+
+    /** Adds selected Emotion Sync caption layers (and optional mood grade / transitions) inside an undo snapshot. */
+    fun applyEmotionSyncPlan(
+        plan: com.example.engine.EmotionSyncPlan,
+        selectedIds: Set<String>,
+        applyGrade: Boolean,
+        applyTransitions: Boolean
+    ) {
+        val newLayers = com.example.engine.EmotionSyncEngine.buildLayersFromPlan(plan, selectedIds)
+        if (newLayers.isEmpty() && !applyGrade && !applyTransitions) return
+        pushUndoSnapshot()
+        _state.update { s ->
+            val baseZ = (s.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+            val indexed = newLayers.mapIndexed { idx, l -> l.copy(zIndex = baseZ + idx) }
+            val mergedLayers = s.layers + indexed
+            val updatedClips = if (applyTransitions) {
+                s.clips.map { c ->
+                    c.copy(
+                        transition = plan.suggestedTransition,
+                        transitionDurationMs = plan.suggestedTransitionDurationMs
+                    )
+                }
+            } else s.clips
+            s.copy(
+                layers = mergedLayers,
+                textLayers = syncLegacyTextLayers(mergedLayers),
+                clips = updatedClips,
+                grade = if (applyGrade) plan.suggestedGrade else s.grade,
+                statusMessage = "Emotion Sync applied ${indexed.size} timed caption layer(s)"
+            )
+        }
+    }
+
+    fun seekToPosition(positionMs: Long) {
+        val clamped = positionMs.coerceIn(0L, _state.value.totalDurationMs.coerceAtLeast(0L))
+        _state.update { it.copy(playheadMs = clamped, pendingSeekMs = clamped) }
     }
 
     override fun onCleared() {

@@ -32,16 +32,27 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioIconBadge
+import com.example.ui.theme.LocalStudioPalette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +81,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.SocialAuthProvider
+import com.example.core.providerDisplayLabel
 import com.example.model.AppNotification
 import com.example.model.CommunityPost
 import com.example.model.DirectMessage
@@ -80,7 +93,8 @@ import com.example.ui.components.GradientActionButton
 import com.example.ui.components.StudioAsyncAsset
 import com.example.ui.components.StudioCard
 import com.example.ui.components.StudioTopBar
-import com.example.ui.components.YaseenEditsCreatorBadge
+import com.example.ui.components.YaseenEditXCreatorBadge
+import com.example.ui.components.YaseenEditXCreatorMark
 import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CharcoalHigh
 import com.example.ui.theme.CharcoalOutline
@@ -109,7 +123,7 @@ fun CreatorCommunityScreen(
     var activePostForComments by remember { mutableStateOf<CommunityPost?>(null) }
     var activePostForReport by remember { mutableStateOf<CommunityPost?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -265,7 +279,7 @@ fun CreatorCommunityScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (title.isNotBlank()) {
-                        cloudVm?.publishPost(title, caption, mediaType, "9:16", "Obsidian Neon")
+                        cloudVm?.publishPost(title, caption, mediaType, "9:16", "Golden Hour")
                         showPublishDialog = false
                     }
                 }) { Text("Publish", color = SkyCyan) }
@@ -362,7 +376,7 @@ fun ChatAndNotificationsScreen(
     var recipientUid by remember { mutableStateOf("") }
     var msgBody by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(title = "Inbox & Activity", subtitle = if (isGuestMode) "Cloud messaging (optional sign-in)" else "Private encrypted cloud messaging", onBack = onBack)
         if (isGuestMode) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -492,12 +506,24 @@ fun UserProfileScreen(
     onOpenAboutCreator: () -> Unit,
     onOpenAdmin: () -> Unit,
     onSignInWithGoogle: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onOpenMyImports: () -> Unit = onOpenSettings,
+    onOpenMyFonts: () -> Unit = onOpenSettings,
+    onOpenMyTemplates: () -> Unit = onOpenSettings,
+    onOpenExportHistory: () -> Unit = onOpenSettings,
+    onOpenEmojiStudio: () -> Unit = onOpenSettings,
+    photoUrl: String? = null,
+    isEmailVerified: Boolean = false,
+    linkedProviderIds: Set<String> = emptySet(),
+    onSignInWithProvider: (SocialAuthProvider) -> Unit = {},
+    onLinkProvider: (SocialAuthProvider) -> Unit = {}
 ) {
+    val palette = LocalStudioPalette.current
     var showEditDialog by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(ObsidianBlack),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -506,49 +532,76 @@ fun UserProfileScreen(
             StudioCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(ElectricViolet, SkyCyan))),
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(listOf(palette.primary, palette.secondary))
+                            )
+                            .border(1.5.dp, palette.gold.copy(alpha = 0.55f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            if (isGuestMode) "G" else (profile?.displayName ?: "C").take(1).uppercase(),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = TextPrimary
-                        )
+                        if (!isGuestMode && !photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = photoUrl,
+                                contentDescription = "Google profile picture",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                        } else {
+                            Text(
+                                if (isGuestMode) "G" else (profile?.displayName ?: email).take(1).uppercase().ifBlank { "C" },
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = palette.onPrimary
+                            )
+                        }
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            if (isGuestMode) "Guest Creator" else (profile?.displayName ?: "Creator"),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                if (isGuestMode) "Guest Creator" else (profile?.displayName?.ifBlank { "Creator" } ?: "Creator"),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.textPrimary
+                            )
+                            if (!isGuestMode && isEmailVerified) {
+                                Icon(
+                                    Icons.Default.Verified,
+                                    contentDescription = "Verified Google account",
+                                    tint = palette.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                         Text(
                             if (isGuestMode) "Offline / Local Mode" else "@${profile?.handle ?: "creator"}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SkyCyan
+                            color = palette.secondary
                         )
                         Text(
                             if (isGuestMode) "All editing features unlocked locally" else email,
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = palette.textSecondary
                         )
                     }
                     if (!isGuestMode) {
                         IconButton(onClick = { showEditDialog = true }, modifier = Modifier.testTag("profile_edit_button")) {
-                            Icon(Icons.Default.Edit, "Edit profile", tint = ElectricViolet)
+                            Icon(Icons.Default.Edit, "Edit profile", tint = palette.primary)
                         }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     if (isGuestMode) {
-                        "Projects save on this device. Sign in optionally anytime to sync local projects to your Google account."
+                        "Projects save on this device. Continue with Google anytime to sync local projects securely to the cloud."
                     } else {
-                        profile?.bio?.ifBlank { "Editing with Pro Editor by Yaseen Edits." } ?: ""
+                        profile?.bio?.ifBlank { "Editing with Pro Editor by Yaseen EditX." } ?: ""
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = palette.textSecondary
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -562,13 +615,20 @@ fun UserProfileScreen(
         if (isGuestMode) {
             item {
                 val visibleAuthMessage = authError ?: firebaseConfigWarning
-                StudioCard(Modifier.fillMaxWidth(), borderColor = SkyCyan.copy(0.45f)) {
-                    Text("Optional Google Sign-In", style = MaterialTheme.typography.titleMedium, color = SkyCyan)
+                StudioCard(Modifier.fillMaxWidth(), borderColor = palette.secondary.copy(0.45f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Google Account", style = MaterialTheme.typography.titleMedium, color = palette.secondary)
+                        StatusPill(label = "OPTIONAL SYNC", accent = palette.primary)
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Backup and sync your local projects across devices, use Creator Community, and keep local copies safe during migration.",
+                        "Continue with Google to back up and sync projects across devices, use Creator Community, and keep local copies safe.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = palette.textSecondary
                     )
                     if (!visibleAuthMessage.isNullOrBlank()) {
                         Spacer(Modifier.height(10.dp))
@@ -590,20 +650,119 @@ fun UserProfileScreen(
                     Button(
                         onClick = onSignInWithGoogle,
                         enabled = !authLoading,
-                        colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = ObsidianBlack),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("profile_google_sign_in_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         if (authLoading) {
-                            CircularProgressIndicator(Modifier.size(20.dp), ObsidianBlack, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(20.dp), palette.onPrimary, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Connecting Google Account...", fontWeight = FontWeight.SemiBold)
+                            Text("Connecting Account...", fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(Icons.Default.VerifiedUser, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Sign in with Google", fontWeight = FontWeight.SemiBold)
+                            Text("Continue with Google", fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            SocialAuthProvider.APPLE to "profile_apple_sign_in_button",
+                            SocialAuthProvider.FACEBOOK to "profile_facebook_sign_in_button",
+                            SocialAuthProvider.MICROSOFT to "profile_microsoft_sign_in_button"
+                        ).forEach { (provider, tag) ->
+                            Button(
+                                onClick = { onSignInWithProvider(provider) },
+                                enabled = !authLoading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.cardSurfaceSolid,
+                                    contentColor = palette.textPrimary
+                                ),
+                                border = BorderStroke(1.dp, palette.border),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag(tag)
+                            ) {
+                                Text(provider.displayName, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Apple, Facebook & Microsoft require Firebase Console provider activation.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+        } else {
+            item {
+                StudioCard(
+                    modifier = Modifier.fillMaxWidth().testTag("profile_linked_providers_card"),
+                    borderColor = palette.secondary.copy(0.35f)
+                ) {
+                    Text("Connected Sign-In Methods", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    if (linkedProviderIds.isEmpty()) {
+                        Text("Signed in via federated account.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            linkedProviderIds.sorted().forEach { id ->
+                                StatusPill(label = providerDisplayLabel(id).uppercase(), accent = palette.secondary)
+                            }
+                        }
+                    }
+                    val unlinkable = listOf(SocialAuthProvider.APPLE, SocialAuthProvider.FACEBOOK, SocialAuthProvider.MICROSOFT)
+                        .filter { it.providerId !in linkedProviderIds }
+                    if (unlinkable.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Link another provider:", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            unlinkable.forEach { provider ->
+                                Button(
+                                    onClick = { onLinkProvider(provider) },
+                                    enabled = !authLoading,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.cardSurfaceSolid,
+                                        contentColor = palette.textPrimary
+                                    ),
+                                    border = BorderStroke(1.dp, palette.border),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp).testTag("link_${provider.name.lowercase()}_button")
+                                ) {
+                                    Text("+ ${provider.displayName}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            StudioCard(
+                Modifier.fillMaxWidth().testTag("profile_emoji_studio_card"),
+                onClick = onOpenEmojiStudio,
+                borderColor = palette.primary.copy(0.45f)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StudioIconBadge(
+                        icon = Icons.Default.SentimentSatisfiedAlt,
+                        accent = palette.primary,
+                        size = 40.dp,
+                        iconSize = 21.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Custom Emoji Studio", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Import PNG, WebP, GIF & Lottie packs for text & stickers", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
+                    StatusPill(label = "PACKS", accent = palette.gold)
                 }
             }
         }
@@ -624,15 +783,10 @@ fun UserProfileScreen(
         item {
             StudioCard(Modifier.fillMaxWidth(), onClick = onOpenAboutCreator) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StudioAsyncAsset(
-                        resId = R.drawable.img_creator_logo_1798289425501,
-                        contentDescription = "Yaseen Edits",
-                        maxSizePx = 160,
-                        modifier = Modifier.size(44.dp).clip(CircleShape)
-                    )
+                    YaseenEditXCreatorMark(size = 44.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("About Developer • Yaseen Edits", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("About Developer • Yaseen EditX", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         Text("Official creator identity & brand credits", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     Icon(Icons.Default.Info, null, tint = SkyCyan)
@@ -641,11 +795,66 @@ fun UserProfileScreen(
         }
 
         item {
+            StudioCard(Modifier.fillMaxWidth(), onClick = onOpenMyImports) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = SkyCyan)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("My Imports", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Videos, photos, audio, stickers & XML assets", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
+            StudioCard(Modifier.fillMaxWidth(), onClick = onOpenMyFonts) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FontDownload, contentDescription = null, tint = SkyCyan)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("My Fonts", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Import TTF/OTF fonts for previews & exports", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
+            StudioCard(Modifier.fillMaxWidth(), onClick = onOpenMyTemplates) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.GridView, contentDescription = null, tint = SkyCyan)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("My Templates", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Browse and manage reusable templates", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
+            StudioCard(Modifier.fillMaxWidth(), onClick = onOpenExportHistory) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.History, contentDescription = null, tint = SkyCyan)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Export History", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("View and share completed videos & photos", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item {
             StudioCard(Modifier.fillMaxWidth(), onClick = onOpenSettings) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.HelpOutline, null, tint = ElectricViolet)
+                    Icon(Icons.Default.HelpOutline, null, tint = SkyCyan)
                     Spacer(Modifier.width(12.dp))
-                    Text("Settings & Help Center", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Column(Modifier.weight(1f)) {
+                        Text("Settings, Storage & Help", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Preferences, cache management & support", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
                 }
             }
         }
@@ -668,7 +877,7 @@ fun UserProfileScreen(
         if (!isGuestMode) {
             item {
                 Button(
-                    onClick = onSignOut,
+                    onClick = { showSignOutConfirm = true },
                     colors = ButtonDefaults.buttonColors(containerColor = ErrorRose.copy(0.16f), contentColor = ErrorRose),
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button"),
                     shape = RoundedCornerShape(14.dp)
@@ -681,6 +890,33 @@ fun UserProfileScreen(
         }
     }
 
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            containerColor = palette.cardSurfaceSolid,
+            title = { Text("Sign Out of Google Account?", color = palette.textPrimary) },
+            text = {
+                Text(
+                    "You will return to offline Guest Mode. All projects saved locally on this device remain completely safe.",
+                    color = palette.textSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onSignOut()
+                    },
+                    modifier = Modifier.testTag("confirm_sign_out_button")
+                ) { Text("Sign Out", color = ErrorRose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        )
+    }
+
     if (showEditDialog) {
         var name by remember { mutableStateOf(profile?.displayName.orEmpty()) }
         var handle by remember { mutableStateOf(profile?.handle.orEmpty()) }
@@ -688,15 +924,15 @@ fun UserProfileScreen(
         var wm by remember { mutableStateOf(profile?.watermarkEnabled ?: true) }
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
-            containerColor = CharcoalElevated,
-            title = { Text("Edit Creator Profile", color = TextPrimary) },
+            containerColor = palette.cardSurfaceSolid,
+            title = { Text("Edit Creator Profile", color = palette.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display Name") })
                     OutlinedTextField(value = handle, onValueChange = { handle = it }, label = { Text("Handle") })
                     OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Yaseen Edits watermark", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                        Text("Yaseen EditX watermark", color = palette.textPrimary, style = MaterialTheme.typography.bodySmall)
                         Switch(checked = wm, onCheckedChange = { wm = it })
                     }
                 }
@@ -705,10 +941,10 @@ fun UserProfileScreen(
                 TextButton(onClick = {
                     onUpdateProfile(name, handle, bio, wm)
                     showEditDialog = false
-                }) { Text("Save", color = SkyCyan) }
+                }) { Text("Save", color = palette.secondary) }
             },
             dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) { Text("Cancel", color = TextSecondary) }
+                TextButton(onClick = { showEditDialog = false }) { Text("Cancel", color = palette.textSecondary) }
             }
         )
     }
@@ -724,7 +960,7 @@ private fun StatColumn(value: String, label: String) {
 
 @Composable
 fun PremiumMembershipScreen(onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(title = "Membership Plans", subtitle = "Transparent Free & Premium tiers", onBack = onBack)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
@@ -777,7 +1013,7 @@ private fun PerkRow(label: String, tint: Color) {
 
 @Composable
 fun AboutDeveloperScreen(onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(title = "About Creator", subtitle = "Official Identity", onBack = onBack)
         LazyColumn(
             contentPadding = PaddingValues(20.dp),
@@ -785,20 +1021,12 @@ fun AboutDeveloperScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                StudioAsyncAsset(
-                    resId = R.drawable.img_creator_logo_1798289425501,
-                    contentDescription = "Yaseen Edits creator logo",
-                    maxSizePx = 384,
-                    modifier = Modifier
-                        .size(128.dp)
-                        .clip(CircleShape)
-                        .border(2.dp, Brush.linearGradient(listOf(GoldCreator, ElectricViolet, SkyCyan)), CircleShape)
-                )
+                YaseenEditXCreatorMark(size = 124.dp)
             }
             item {
-                YaseenEditsCreatorBadge()
+                YaseenEditXCreatorBadge()
                 Spacer(Modifier.height(8.dp))
-                Text("Created by Yaseen Edits", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+                Text("Created by Yaseen EditX", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
                 Text("Founder & Lead Creative Visionary", style = MaterialTheme.typography.bodyMedium, color = SkyCyan)
             }
             item {
@@ -806,7 +1034,7 @@ fun AboutDeveloperScreen(onBack: () -> Unit) {
                     Text("Creative Mission", style = MaterialTheme.typography.titleMedium, color = GoldCreator)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "PRO EDITOR was crafted to empower mobile creators with authentic studio-grade video editing, multi-script Urdu/Arabic/English typography, real color grading, and intelligent AI tools in one sleek dark interface.",
+                        "PRO EDITOR was crafted to empower mobile creators with authentic studio-grade video editing, multi-script Urdu/Arabic/English typography, real color grading, and intelligent AI tools in one sleek Liquid Glass interface.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -817,7 +1045,7 @@ fun AboutDeveloperScreen(onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Star, null, tint = GoldCreator)
                         Spacer(Modifier.width(10.dp))
-                        Text("Optional Yaseen Edits watermark can be toggled freely in Export & Settings.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        Text("Optional Yaseen EditX watermark can be toggled freely in Export & Settings.", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                     }
                 }
             }
@@ -835,7 +1063,7 @@ fun AdminDashboardScreen(
     onUpdateStudioConfig: (String, String, String) -> Unit,
     onBack: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(title = "Admin Dashboard", subtitle = "Restricted authorized controls", onBack = onBack)
         if (!adminAccess) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -849,9 +1077,9 @@ fun AdminDashboardScreen(
             return@Column
         }
 
-        var announcement by remember(studioConfig) { mutableStateOf(studioConfig?.announcement ?: "Welcome to Pro Editor by Yaseen Edits") }
+        var announcement by remember(studioConfig) { mutableStateOf(studioConfig?.announcement ?: "Welcome to Pro Editor by Yaseen EditX") }
         var featuredTitle by remember(studioConfig) { mutableStateOf(studioConfig?.featuredTemplateTitle ?: "Midnight Tokyo Reel") }
-        var watermarkText by remember(studioConfig) { mutableStateOf(studioConfig?.creatorWatermarkText ?: "Yaseen Edits") }
+        var watermarkText by remember(studioConfig) { mutableStateOf(studioConfig?.creatorWatermarkText ?: "Yaseen EditX") }
 
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {

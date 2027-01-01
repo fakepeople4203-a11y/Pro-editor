@@ -89,7 +89,7 @@ fun MaskToolPanel(
                     onClick = { targetIsClip = false },
                     label = { Text("Layer (${state.selectedLayer?.masks?.size ?: 0})") },
                     modifier = Modifier.testTag("mask_target_layer_chip"),
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ElectricViolet, selectedLabelColor = TextPrimary)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ElectricViolet, selectedLabelColor = ObsidianBlack)
                 )
                 FilterChip(
                     selected = targetIsClip,
@@ -97,7 +97,7 @@ fun MaskToolPanel(
                     onClick = { targetIsClip = true },
                     label = { Text("Clip (${state.selectedClip?.masks?.size ?: 0})") },
                     modifier = Modifier.testTag("mask_target_clip_chip"),
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ElectricViolet, selectedLabelColor = TextPrimary)
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ElectricViolet, selectedLabelColor = ObsidianBlack)
                 )
             }
         }

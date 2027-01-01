@@ -226,7 +226,7 @@ class StudioPresetStore(private val storageDir: File) {
                                     intensity = e.optDouble("intensity", 0.5).toFloat().coerceIn(0f, 1f),
                                     enabled = e.optBoolean("enabled", true),
                                     order = e.optInt("order", j),
-                                    paramHex = e.optLong("paramHex", 0xFF8B6BFF)
+                                    paramHex = e.optLong("paramHex", 0xFFD58B72)
                                 )
                             )
                         }

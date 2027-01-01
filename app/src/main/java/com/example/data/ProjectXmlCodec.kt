@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.Context
 import android.net.Uri
 import android.util.Xml
 import com.example.model.AspectRatioOption
@@ -22,12 +23,17 @@ import com.example.model.SpeedRampPoint
 import com.example.model.StudioLayer
 import com.example.model.StudioTextAlign
 import com.example.model.TextAnimationStyle
+import com.example.model.TextDirectionMode
+import com.example.model.TextInAnimation
+import com.example.model.TextLoopAnimation
+import com.example.model.TextOutAnimation
 import com.example.model.TextScriptFont
 import com.example.model.TracksMeta
 import com.example.model.TransitionStyle
 import com.example.model.VideoClipItem
 import com.example.model.VideoEffectItem
 import com.example.model.VideoEffectType
+import java.io.File
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import org.xmlpull.v1.XmlPullParserFactory
@@ -243,6 +249,9 @@ object ProjectXmlCodec {
             xs.attribute(null, "strokeWidthDp", l.strokeWidthDp.toString())
             xs.attribute(null, "cornerRadiusDp", l.cornerRadiusDp.toString())
             xs.attribute(null, "shadowEnabled", l.shadowEnabled.toString())
+            xs.attribute(null, "shadowOpacity", l.shadowOpacity.toString())
+            xs.attribute(null, "shadowBlurRadius", l.shadowBlurRadius.toString())
+            xs.attribute(null, "shadowOffsetY", l.shadowOffsetY.toString())
             xs.attribute(null, "glowEnabled", l.glowEnabled.toString())
             xs.attribute(null, "text", l.text)
             xs.attribute(null, "font", l.font.name)
@@ -252,10 +261,19 @@ object ProjectXmlCodec {
             xs.attribute(null, "letterSpacingEm", l.letterSpacingEm.toString())
             xs.attribute(null, "lineHeightMultiplier", l.lineHeightMultiplier.toString())
             xs.attribute(null, "textAlign", l.textAlign.name)
+            xs.attribute(null, "textDirection", l.textDirection.name)
             xs.attribute(null, "outlineEnabled", l.outlineEnabled.toString())
             xs.attribute(null, "backgroundPill", l.backgroundPill.toString())
+            xs.attribute(null, "backgroundColorHex", l.backgroundColorHex.toString())
             xs.attribute(null, "backgroundOpacity", l.backgroundOpacity.toString())
             xs.attribute(null, "animation", l.animation.name)
+            xs.attribute(null, "inAnimation", l.inAnimation.name)
+            xs.attribute(null, "inDurationMs", l.inDurationMs.toString())
+            xs.attribute(null, "outAnimation", l.outAnimation.name)
+            xs.attribute(null, "outDurationMs", l.outDurationMs.toString())
+            xs.attribute(null, "loopAnimation", l.loopAnimation.name)
+            xs.attribute(null, "loopSpeed", l.loopSpeed.toString())
+            xs.attribute(null, "animationDelayMs", l.animationDelayMs.toString())
             xs.attribute(null, "isRtl", l.isRtl.toString())
 
             l.keyframes.forEach { kf ->
@@ -311,12 +329,58 @@ object ProjectXmlCodec {
         return writer.toString()
     }
 
+    /**
+     * Unified XML analyzer and importer. Supports:
+     * 1. Pro Editor native `<proEditorProject>` XML (Schema v1)
+     * 2. Compatible Alight Motion `<scene>` XML (reconstructs separate layers + compatibility report)
+     * Preserves the verbatim original XML inside [XmlImportBundle.originalXml].
+     */
+    fun analyzeAndImportXml(xmlText: String): Result<XmlImportBundle> {
+        if (xmlText.isBlank()) {
+            return Result.failure(IllegalArgumentException("XML file is empty."))
+        }
+        if (xmlText.contains("<!DOCTYPE", ignoreCase = true) || xmlText.contains("<!ENTITY", ignoreCase = true)) {
+            return Result.failure(SecurityException("XML DTD/entity declarations are rejected for security."))
+        }
+        if (AlightMotionXmlParser.isAlightMotionXml(xmlText)) {
+            return AlightMotionXmlParser.parse(xmlText)
+        }
+        val native = importFromXml(xmlText).getOrElse { return Result.failure(it) }
+        val report = XmlCompatibilityReport(
+            sourceFormat = "Pro Editor Native XML",
+            sourceVersion = "v$SCHEMA_VERSION",
+            sceneSummary = "${native.customCanvas.width}×${native.customCanvas.height} • ${native.exportSettings.fps} FPS • ${native.aspectRatio}",
+            isNativeFormat = true,
+            importedLayerNames = buildList {
+                native.clips.forEach { add("Video: ${it.label}") }
+                native.layers.forEach { add("${it.type.label}: ${it.name}") }
+                native.audioTracks.forEach { add("Audio: ${it.title}") }
+            },
+            importedVideoCount = native.clips.size,
+            importedAudioCount = native.audioTracks.size,
+            importedTextCount = native.layers.count { it.type == LayerType.TEXT },
+            importedImageCount = native.layers.count { it.type == LayerType.IMAGE || it.type == LayerType.VIDEO_PIP },
+            importedShapeCount = native.layers.count { it.type == LayerType.SHAPE || it.type == LayerType.STICKER },
+            importedKeyframeCount = native.layers.sumOf { it.keyframes.size },
+            importedProperties = listOf("Full Timeline", "Transforms & Keyframes", "Color Grade", "Text Styles & Animations", "Masks & Audio Sync")
+        )
+        return Result.success(XmlImportBundle(project = native, report = report, originalXml = xmlText))
+    }
+
     fun importFromXml(xmlText: String): Result<LocalProjectRecord> {
         if (xmlText.isBlank()) {
             return Result.failure(IllegalArgumentException("XML file is empty."))
         }
         if (xmlText.contains("<!DOCTYPE", ignoreCase = true) || xmlText.contains("<!ENTITY", ignoreCase = true)) {
             return Result.failure(SecurityException("XML DTD/entity declarations are rejected for security."))
+        }
+        val detectedExternalFormat = detectUnsupportedExternalXmlFormat(xmlText)
+        if (detectedExternalFormat != null) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Detected $detectedExternalFormat XML. Pro Editor currently imports <proEditorProject> XML (schema v$SCHEMA_VERSION) and compatible Alight Motion <scene> XMLs via XML Import."
+                )
+            )
         }
 
         return try {
@@ -536,7 +600,7 @@ object ProjectXmlCodec {
                                             intensity = parser.floatAttr("intensity", 0.5f).coerceIn(0f, 1f),
                                             enabled = parser.boolAttr("enabled", true),
                                             order = parser.intAttr("order", pendingEffects.size),
-                                            paramHex = parser.longAttr("paramHex", 0xFF8B6BFF)
+                                            paramHex = parser.longAttr("paramHex", 0xFFD58B72)
                                         )
                                     )
                                 }
@@ -603,6 +667,9 @@ object ProjectXmlCodec {
                                     strokeWidthDp = parser.floatAttr("strokeWidthDp", 0f).coerceIn(0f, 20f),
                                     cornerRadiusDp = parser.floatAttr("cornerRadiusDp", 14f).coerceIn(0f, 80f),
                                     shadowEnabled = parser.boolAttr("shadowEnabled", true),
+                                    shadowOpacity = parser.floatAttr("shadowOpacity", 0.76f).coerceIn(0f, 1f),
+                                    shadowBlurRadius = parser.floatAttr("shadowBlurRadius", 12f).coerceIn(0f, 40f),
+                                    shadowOffsetY = parser.floatAttr("shadowOffsetY", 5f).coerceIn(-24f, 24f),
                                     glowEnabled = parser.boolAttr("glowEnabled", false),
                                     text = parser.strAttr("text"),
                                     font = enumOrDefault(parser.strAttr("font"), TextScriptFont.DISPLAY),
@@ -612,10 +679,19 @@ object ProjectXmlCodec {
                                     letterSpacingEm = parser.floatAttr("letterSpacingEm", 0f).coerceIn(-0.1f, 0.8f),
                                     lineHeightMultiplier = parser.floatAttr("lineHeightMultiplier", 1.2f).coerceIn(0.8f, 2.5f),
                                     textAlign = enumOrDefault(parser.strAttr("textAlign"), StudioTextAlign.CENTER),
+                                    textDirection = enumOrDefault(parser.strAttr("textDirection"), TextDirectionMode.AUTO),
                                     outlineEnabled = parser.boolAttr("outlineEnabled", true),
                                     backgroundPill = parser.boolAttr("backgroundPill", false),
+                                    backgroundColorHex = parser.longAttr("backgroundColorHex", 0xFF171717),
                                     backgroundOpacity = parser.floatAttr("backgroundOpacity", 0.76f).coerceIn(0f, 1f),
                                     animation = enumOrDefault(parser.strAttr("animation"), TextAnimationStyle.FADE),
+                                    inAnimation = enumOrDefault(parser.strAttr("inAnimation"), TextInAnimation.NONE),
+                                    inDurationMs = parser.longAttr("inDurationMs", 500L).coerceIn(100L, 4000L),
+                                    outAnimation = enumOrDefault(parser.strAttr("outAnimation"), TextOutAnimation.NONE),
+                                    outDurationMs = parser.longAttr("outDurationMs", 500L).coerceIn(100L, 4000L),
+                                    loopAnimation = enumOrDefault(parser.strAttr("loopAnimation"), TextLoopAnimation.NONE),
+                                    loopSpeed = parser.floatAttr("loopSpeed", 1f).coerceIn(0.25f, 3f),
+                                    animationDelayMs = parser.longAttr("animationDelayMs", 0L).coerceIn(0L, 5000L),
                                     isRtl = parser.boolAttr("isRtl", false)
                                 )
                             }
@@ -807,5 +883,87 @@ object ProjectXmlCodec {
             xs.endTag(null, "maskKf")
         }
         xs.endTag(null, "mask")
+    }
+
+    /**
+     * Detects common third-party XML formats so we can return an honest, helpful error
+     * instead of a generic "missing root element" message.
+     */
+    fun detectUnsupportedExternalXmlFormat(xmlText: String): String? {
+        val sample = xmlText.take(2048)
+        return when {
+            sample.contains("<scene", ignoreCase = true) && sample.contains("amver", ignoreCase = true) -> "Alight Motion"
+            sample.contains("<xmeml", ignoreCase = true) -> "Premiere Pro / Final Cut 7 (xmeml)"
+            sample.contains("<fcpxml", ignoreCase = true) -> "Final Cut Pro (fcpxml)"
+            sample.contains("<mlt", ignoreCase = true) -> "MLT / Shotcut"
+            else -> null
+        }
+    }
+
+    enum class MissingMediaKind(val label: String) {
+        VIDEO_CLIP("Video Clip"),
+        AUDIO_TRACK("Audio Track"),
+        LAYER_IMAGE("Image / PiP"),
+        CUSTOM_FONT("Custom Font")
+    }
+
+    data class MissingMediaItem(
+        val kind: MissingMediaKind,
+        val targetId: String,
+        val label: String,
+        val originalRef: String
+    )
+
+    /**
+     * Properly validates accessibility of video clips, audio tracks, image/PiP layers,
+     * and custom font files referenced inside an imported XML project.
+     */
+    fun inspectMissingMedia(record: LocalProjectRecord, context: Context): List<MissingMediaItem> {
+        val missing = mutableListOf<MissingMediaItem>()
+        record.clips.forEach { clip ->
+            if (!isUriReadable(context, clip.uri)) {
+                missing.add(MissingMediaItem(MissingMediaKind.VIDEO_CLIP, clip.id, clip.label, clip.uri.toString()))
+            }
+        }
+        record.audioTracks.forEach { audio ->
+            val uri = audio.uri ?: return@forEach
+            if (!isUriReadable(context, uri)) {
+                missing.add(MissingMediaItem(MissingMediaKind.AUDIO_TRACK, audio.id, audio.title, uri.toString()))
+            }
+        }
+        record.layers.forEach { layer ->
+            val imgUri = layer.imageUri
+            if (imgUri != null && (layer.type == LayerType.IMAGE || layer.type == LayerType.VIDEO_PIP)) {
+                if (!isUriReadable(context, imgUri)) {
+                    missing.add(MissingMediaItem(MissingMediaKind.LAYER_IMAGE, layer.id, layer.name, imgUri.toString()))
+                }
+            }
+            val fontPath = layer.customFontPath
+            if (!fontPath.isNullOrBlank()) {
+                val f = File(fontPath)
+                if (!f.exists() || f.length() == 0L) {
+                    missing.add(MissingMediaItem(MissingMediaKind.CUSTOM_FONT, layer.id, "${layer.name} Font", fontPath))
+                }
+            }
+        }
+        return missing
+    }
+
+    fun isUriReadable(context: Context, uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "file") {
+            val p = uri.path ?: return false
+            val f = File(p)
+            return f.exists() && f.length() > 0L
+        }
+        return runCatching {
+            val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
+            if (afd != null) {
+                afd.close()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
     }
 }

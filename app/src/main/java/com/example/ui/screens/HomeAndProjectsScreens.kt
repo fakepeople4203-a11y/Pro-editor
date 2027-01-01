@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,11 +38,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SentimentSatisfiedAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -48,6 +52,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,11 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.LocalProjectRecord
 import com.example.model.BuiltInFilter
@@ -78,6 +85,8 @@ import com.example.model.EditorProject
 import com.example.model.StudioConfig
 import com.example.model.UserProfile
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassHeroCta
 import com.example.ui.components.GradientActionButton
 import com.example.ui.components.ProEditorWordmark
 import com.example.ui.components.QuickToolTile
@@ -86,7 +95,8 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioAsyncAsset
 import com.example.ui.components.StudioCard
 import com.example.ui.components.StudioTopBar
-import com.example.ui.components.YaseenEditsCreatorBadge
+import com.example.ui.components.YaseenEditXCreatorBadge
+import com.example.ui.components.YaseenEditXCreatorMark
 import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CharcoalHigh
@@ -96,6 +106,7 @@ import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ErrorRose
 import com.example.ui.theme.GoldCreator
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.SecondaryBackground
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.TextPrimary
@@ -109,6 +120,15 @@ import androidx.compose.ui.text.font.FontWeight
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.UploadFile
+import com.example.data.UserTemplateRecord
 
 @Composable
 fun HomeDashboardScreen(
@@ -130,216 +150,282 @@ fun HomeDashboardScreen(
     onOpenSettings: () -> Unit,
     onOpenPremium: () -> Unit,
     onOpenAboutCreator: () -> Unit,
-    onApplyTemplate: (CreativeTemplate) -> Unit
+    onApplyTemplate: (CreativeTemplate) -> Unit,
+    onOpenCollab: () -> Unit = onOpenProjects,
+    onOpenUploadXml: () -> Unit = onOpenProjects,
+    onOpenImportCenter: () -> Unit = onImportMedia,
+    onOpenMyFonts: () -> Unit = onOpenSettings,
+    onOpenExportHistory: () -> Unit = onOpenProjects,
+    onOpenEmojiStudio: () -> Unit = onOpenSettings,
+    onOpenEditDoctor: () -> Unit = onOpenAiTools,
+    onOpenStyleDna: () -> Unit = onOpenAiTools,
+    onOpenEmotionSync: () -> Unit = onOpenAiTools,
+    onOpenTimeMachine: () -> Unit = onOpenProjects,
+    onOpenMultiVersion: () -> Unit = onOpenProjects
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(ObsidianBlack),
+        modifier = Modifier.fillMaxSize().background(Color.Transparent),
         contentPadding = PaddingValues(bottom = 110.dp)
     ) {
         item {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                ProEditorWordmark(compact = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenPremium,
-                        modifier = Modifier.testTag("home_premium_button")
-                    ) {
-                        Icon(Icons.Default.WorkspacePremium, "Membership", tint = GoldCreator)
-                    }
-                    Box {
-                        IconButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier.testTag("home_notifications_button")
-                        ) {
-                            Icon(Icons.Default.Notifications, "Notifications", tint = TextPrimary)
-                        }
-                        if (unreadNotifications > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 10.dp, end = 10.dp)
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(ErrorRose)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("home_settings_button")
-                    ) {
-                        Icon(Icons.Default.Settings, "Settings", tint = TextPrimary)
-                    }
-                }
-            }
-        }
-
-        // Hero Studio Card with Create Project, Import Media & Photo Studio actions
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(216.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(CharcoalElevated)
-            ) {
-                StudioAsyncAsset(
-                    resId = R.drawable.img_home_banner_1798289424328,
-                    contentDescription = "Pro Editor creative hero",
-                    maxSizePx = 960,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            listOf(ObsidianBlack.copy(0.55f), ObsidianBlack.copy(0.84f), ObsidianBlack.copy(0.95f))
-                        )
-                    )
-                )
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
+                val showGuestInline = maxWidth >= 380.dp
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        YaseenEditsCreatorBadge(onClick = onOpenAboutCreator)
-                        StatusPill(
-                            label = if (isGuestMode) "GUEST • LOCAL" else "${profile?.aiCredits ?: 25} AI CR",
-                            accent = SkyCyan
+                        ProEditorWordmark(
+                            compact = true,
+                            modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
                         )
-                    }
-                    Column {
-                        Text(
-                            text = if (isGuestMode) {
-                                "Pro Studio Workspace"
-                            } else {
-                                "Welcome, ${profile?.displayName?.substringBefore(" ") ?: "Creator"}"
-                            },
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = TextPrimary
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = studioConfig?.announcement
-                                ?: if (isGuestMode) {
-                                    "Multi-track editing, grading, masks & MP4 export saved on device."
-                                } else {
-                                    "Multi-track editing, pro LUTs & cloud project sync."
-                                },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GradientActionButton(
-                                text = "New Project",
-                                icon = Icons.Default.Add,
-                                onClick = onOpenVideoStudio,
-                                modifier = Modifier.weight(1.15f).height(48.dp),
-                                testTag = "home_new_video_button"
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = CharcoalElevated.copy(0.94f),
-                                border = BorderStroke(1.dp, SkyCyan.copy(0.55f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .testTag("home_import_media_button")
-                                    .clickable(onClick = onImportMedia)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isGuestMode && showGuestInline) {
+                                StatusPill(
+                                    label = "GUEST • LOCAL",
+                                    accent = TextSecondary,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenPremium,
+                                modifier = Modifier.testTag("home_premium_button")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                Icon(
+                                    Icons.Default.WorkspacePremium,
+                                    "Membership",
+                                    tint = GoldCreator,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = onOpenNotifications,
+                                    modifier = Modifier.testTag("home_notifications_button")
                                 ) {
-                                    Icon(Icons.Default.Upload, null, tint = SkyCyan, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Import", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1)
+                                    Icon(
+                                        Icons.Default.Notifications,
+                                        "Notifications",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                if (unreadNotifications > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 11.dp, end = 11.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(ErrorRose)
+                                    )
                                 }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = CharcoalElevated.copy(0.94f),
-                                border = BorderStroke(1.dp, ElectricViolet.copy(0.55f)),
-                                modifier = Modifier
-                                    .weight(0.9f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .testTag("home_new_photo_button")
-                                    .clickable(onClick = onOpenPhotoStudio)
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.testTag("home_settings_button")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.PhotoCamera, null, tint = ElectricViolet, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Photo", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1)
-                                }
+                                Icon(
+                                    Icons.Default.Settings,
+                                    "Settings",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
+                    if (isGuestMode && !showGuestInline) {
+                        Spacer(Modifier.height(6.dp))
+                        StatusPill(label = "GUEST • LOCAL", accent = TextSecondary)
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            HorizontalDivider(thickness = 0.8.dp, color = CharcoalOutlineSubtle)
+            Spacer(Modifier.height(14.dp))
+        }
+
+        // Clean 4-Card Primary Hub: NEO VIDEO, NEO PHOTO, COLLAB, UPLOAD XML
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val cloudCount = (projectsState as? CloudUiState.Success)?.data?.size ?: 0
-                HomeStatMiniCard("${localProjects.size}", "Local Drafts", SkyCyan, Modifier.weight(1f))
-                HomeStatMiniCard(if (isGuestMode) "OFFLINE" else "$cloudCount", if (isGuestMode) "Storage Mode" else "Cloud Synced", ElectricViolet, Modifier.weight(1f))
-                HomeStatMiniCard("M3", "Render Engine", SuccessEmerald, Modifier.weight(1f))
+                // Prominent Liquid Glass Hero CTA: New Video
+                GlassHeroCta(
+                    title = "New Video",
+                    subtitle = "Multi-track timeline, AI Studio, Urdu & English text, 4K export",
+                    icon = Icons.Default.MovieCreation,
+                    onClick = onOpenVideoStudio,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "home_new_video_button"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryHubCard(
+                        title = "NEO PHOTO",
+                        subtitle = "Retouch & collage",
+                        icon = Icons.Default.PhotoCamera,
+                        onClick = onOpenPhotoStudio,
+                        modifier = Modifier.weight(1f).testTag("home_new_photo_button")
+                    )
+                    PrimaryHubCard(
+                        title = "COLLAB",
+                        subtitle = "Share & feedback",
+                        icon = Icons.Default.Groups,
+                        onClick = onOpenCollab,
+                        modifier = Modifier.weight(1f).testTag("home_collab_button")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryHubCard(
+                        title = "UPLOAD XML",
+                        subtitle = "Import & relink",
+                        icon = Icons.Default.Code,
+                        onClick = onOpenUploadXml,
+                        modifier = Modifier.weight(1f).testTag("home_upload_xml_button")
+                    )
+                    PrimaryHubCard(
+                        title = "NEW PROJECT",
+                        subtitle = "Blank canvas",
+                        icon = Icons.Default.Add,
+                        onClick = onOpenVideoStudio,
+                        modifier = Modifier.weight(1f).testTag("home_create_project_button")
+                    )
+                }
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_import_media_button"),
+                    cornerRadius = 14.dp,
+                    contentPadding = PaddingValues(12.dp),
+                    onClick = onImportMedia
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = "Import Media", tint = SkyCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Import Media from Device",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
-        // Quick Tools Grid
+        // Quick Tools Strip
         item {
             Spacer(Modifier.height(22.dp))
             SectionHeader(
-                title = "Creative Suite",
-                subtitle = "Every tool launches a real working module",
+                title = "Quick Tools",
+                subtitle = if (isGuestMode) "Local workspace ready" else "Synced with your account",
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                QuickToolTile(Icons.Default.MovieCreation, "Video", ElectricViolet, onOpenVideoStudio, Modifier.weight(1f), "Media3")
-                QuickToolTile(Icons.Default.ColorLens, "Photo", SkyCyan, onOpenPhotoStudio, Modifier.weight(1f), "Collage")
-                QuickToolTile(Icons.Default.AutoAwesome, "AI Lab", GoldCreator, onOpenAiTools, Modifier.weight(1f), "Gemini")
+                item {
+                    QuickToolTile(Icons.Default.UploadFile, "Import Hub", SkyCyan, onOpenImportCenter, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(Icons.Default.FontDownload, "My Fonts", SkyCyan, onOpenMyFonts, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(Icons.Default.FilterVintage, "Filters", SkyCyan, onOpenEffectsStore, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(Icons.Default.AutoAwesome, "AI Lab", SkyCyan, onOpenAiTools, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(Icons.Default.History, "Exports", SkyCyan, onOpenExportHistory, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(Icons.Default.GridView, "Templates", SkyCyan, onOpenTemplates, Modifier.width(96.dp))
+                }
+                item {
+                    QuickToolTile(
+                        androidx.compose.material.icons.Icons.Default.SentimentSatisfiedAlt,
+                        "Emojis",
+                        ElectricViolet,
+                        onOpenEmojiStudio,
+                        Modifier.width(96.dp)
+                    )
+                }
+            }
+        }
+
+        // Signature Studios Strip (AI Edit Doctor, Style DNA, Emotion Sync)
+        item {
+            Spacer(Modifier.height(22.dp))
+            SectionHeader(
+                title = "Signature Studios",
+                subtitle = "Exclusive diagnostics, style identity & mood sync",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickToolTile(
+                    androidx.compose.material.icons.Icons.Default.AutoFixHigh,
+                    "Edit Doctor",
+                    SuccessEmerald,
+                    onOpenEditDoctor,
+                    Modifier.weight(1f).testTag("home_edit_doctor_button")
+                )
+                QuickToolTile(
+                    androidx.compose.material.icons.Icons.Default.Palette,
+                    "Style DNA",
+                    ElectricViolet,
+                    onOpenStyleDna,
+                    Modifier.weight(1f).testTag("home_style_dna_button")
+                )
+                QuickToolTile(
+                    androidx.compose.material.icons.Icons.Default.AutoAwesome,
+                    "Emotion Sync",
+                    SkyCyan,
+                    onOpenEmotionSync,
+                    Modifier.weight(1f).testTag("home_emotion_sync_button")
+                )
             }
             Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                QuickToolTile(Icons.Default.FilterVintage, "LUTs", Color(0xFFEC4899), onOpenEffectsStore, Modifier.weight(1f), "8+ Looks")
-                QuickToolTile(Icons.Default.GridView, "Templates", SuccessEmerald, onOpenTemplates, Modifier.weight(1f), "RTL Ready")
                 QuickToolTile(
-                    Icons.Default.FolderOpen,
-                    "Projects",
-                    Color(0xFFF59E0B),
-                    onOpenProjects,
-                    Modifier.weight(1f),
-                    if (isGuestMode) "On Device" else "Cloud + Local"
+                    Icons.Default.History,
+                    "Time Machine",
+                    SkyCyan,
+                    onOpenTimeMachine,
+                    Modifier.weight(1f).testTag("home_time_machine_button")
+                )
+                QuickToolTile(
+                    androidx.compose.material.icons.Icons.Default.Layers,
+                    "Versions",
+                    ElectricViolet,
+                    onOpenMultiVersion,
+                    Modifier.weight(1f).testTag("home_versions_button")
                 )
             }
         }
@@ -432,25 +518,20 @@ fun HomeDashboardScreen(
         // Creator Identity Banner
         item {
             Spacer(Modifier.height(24.dp))
-            StudioCard(
+            GlassCard(
                 modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-                borderColor = GoldCreator.copy(alpha = 0.4f),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(14.dp),
                 onClick = onOpenAboutCreator
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StudioAsyncAsset(
-                        resId = R.drawable.img_creator_logo_1798289425501,
-                        contentDescription = "Yaseen Edits logo",
-                        maxSizePx = 192,
-                        modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp))
-                    )
-                    Spacer(Modifier.width(14.dp))
+                    YaseenEditXCreatorMark(size = 48.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("OFFICIAL CREATOR IDENTITY", style = MaterialTheme.typography.labelSmall, color = GoldCreator)
-                        Text("Created by Yaseen Edits", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text("Tap to explore developer story & branding controls", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text("Created by Yaseen EditX", style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Official creator profile & brand identity", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(Icons.Default.Star, null, tint = GoldCreator)
+                    Icon(Icons.Default.Star, null, tint = GoldCreator.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -461,25 +542,23 @@ fun HomeDashboardScreen(
 private fun TemplatePreviewCard(template: CreativeTemplate, onClick: () -> Unit) {
     Surface(
         modifier = Modifier
-            .width(168.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(162.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = CharcoalElevated,
-        border = BorderStroke(1.dp, CharcoalOutline)
+        border = BorderStroke(0.8.dp, CharcoalOutline)
     ) {
         Column {
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
                 StudioAsyncAsset(
-                    resId = R.drawable.img_template_cinema_1798289424920,
+                    resId = R.drawable.studio_template_warm_1798547507434,
                     contentDescription = template.title,
                     maxSizePx = 480,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
-                    modifier = Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(template.accentColor.copy(0.28f), ObsidianBlack.copy(0.86f)))
-                    )
+                    modifier = Modifier.fillMaxSize().background(ObsidianBlack.copy(alpha = 0.45f))
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -523,9 +602,9 @@ private fun TemplatePreviewCard(template: CreativeTemplate, onClick: () -> Unit)
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
                 )
             }
-            Column(Modifier.padding(10.dp)) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(template.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${template.category} • ${template.durationLabel}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("${template.category} • ${template.durationLabel}", style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -586,22 +665,18 @@ private fun ProjectSummaryRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val isPhoto = project.projectType == "PHOTO"
                 val accent = if (isPhoto) SkyCyan else ElectricViolet
-                // Rich aspect-aware thumbnail tile
                 Box(
                     modifier = Modifier
-                        .size(width = 74.dp, height = 56.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(accent.copy(alpha = 0.28f), CharcoalHigh)
-                            )
-                        )
+                        .size(width = 64.dp, height = 50.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CharcoalHigh)
+                        .border(0.8.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
                 ) {
                     Icon(
                         if (isPhoto) Icons.Default.PhotoCamera else Icons.Default.MovieCreation,
                         contentDescription = project.projectType,
                         tint = TextPrimary.copy(alpha = 0.9f),
-                        modifier = Modifier.align(Alignment.Center).size(22.dp)
+                        modifier = Modifier.align(Alignment.Center).size(20.dp)
                     )
                     Surface(
                         shape = RoundedCornerShape(4.dp),
@@ -650,7 +725,6 @@ private fun ProjectSummaryRow(
                 }
             }
             if (onRename != null || onDuplicate != null || onDelete != null) {
-                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -658,20 +732,71 @@ private fun ProjectSummaryRow(
                 ) {
                     if (onRename != null) {
                         IconButton(onClick = onRename, modifier = Modifier.testTag("project_rename_button")) {
-                            Icon(Icons.Default.Edit, contentDescription = "Rename project", tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Edit, contentDescription = "Rename project", tint = TextSecondary, modifier = Modifier.size(18.dp))
                         }
                     }
                     if (onDuplicate != null) {
                         IconButton(onClick = onDuplicate, modifier = Modifier.testTag("project_duplicate_button")) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate project", tint = SkyCyan, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate project", tint = SkyCyan, modifier = Modifier.size(18.dp))
                         }
                     }
                     if (onDelete != null) {
                         IconButton(onClick = onDelete, modifier = Modifier.testTag("project_delete_button")) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete project", tint = ErrorRose, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Delete, contentDescription = "Delete project", tint = ErrorRose, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryHubCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    featured: Boolean = false
+) {
+    GlassCard(
+        modifier = modifier.heightIn(min = 96.dp),
+        cornerRadius = 18.dp,
+        borderColor = if (featured) SkyCyan.copy(alpha = 0.48f) else Color.Unspecified,
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CharcoalHigh)
+                    .border(0.8.dp, if (featured) SkyCyan.copy(alpha = 0.35f) else CharcoalOutline, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = SkyCyan, modifier = Modifier.size(20.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.3.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -689,12 +814,17 @@ fun MyProjectsScreen(
     onRenameLocalProject: (String, String) -> Unit,
     onDuplicateLocalProject: (String) -> Unit,
     onDeleteLocalProject: (String) -> Unit,
-    onDeleteCloudProject: (String) -> Unit
+    onDeleteCloudProject: (String) -> Unit,
+    onOpenUploadXml: () -> Unit = onNewVideo,
+    showBackButton: Boolean = true
 ) {
     var renameTarget by remember { mutableStateOf<LocalProjectRecord?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var deleteLocalTarget by remember { mutableStateOf<LocalProjectRecord?>(null) }
     var deleteCloudTarget by remember { mutableStateOf<EditorProject?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterTab by remember { mutableStateOf("All") }
+    var sortMode by remember { mutableStateOf("Recent") }
 
     val cloudProjects = (projectsState as? CloudUiState.Success)?.data.orEmpty()
     val syncedCloudIds = remember(localProjects) { localProjects.mapNotNull { it.cloudProjectId }.toSet() }
@@ -702,36 +832,108 @@ fun MyProjectsScreen(
         cloudProjects.filterNot { it.id in syncedCloudIds }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    val filteredLocal = remember(localProjects, searchQuery, filterTab, sortMode) {
+        val base = localProjects.filter { rec ->
+            val qOk = searchQuery.isBlank() || rec.title.contains(searchQuery.trim(), ignoreCase = true)
+            val tabOk = when (filterTab) {
+                "Video" -> rec.projectType != "PHOTO"
+                "Photo" -> rec.projectType == "PHOTO"
+                "Drafts" -> rec.cloudProjectId == null
+                "Imported" -> rec.id.startsWith("xml_") || rec.title.contains("xml", ignoreCase = true) || rec.title.contains("import", ignoreCase = true)
+                else -> true
+            }
+            qOk && tabOk
+        }
+        when (sortMode) {
+            "Name" -> base.sortedBy { it.title.lowercase() }
+            "Duration" -> base.sortedByDescending { it.durationMs }
+            else -> base.sortedByDescending { it.updatedAtMs }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(
-            title = "My Projects",
-            subtitle = if (isGuestMode) "Stored locally on device" else "Local & cloud-synced edits",
-            onBack = onBack
+            title = "Projects",
+            subtitle = if (isGuestMode) "${localProjects.size} saved on device" else "Local & cloud-synced edits",
+            onBack = if (showBackButton) onBack else null
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            GradientActionButton("New Video", onNewVideo, Modifier.weight(1f), Icons.Default.MovieCreation, testTag = "projects_new_video")
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = CharcoalElevated,
-                border = BorderStroke(1.dp, SkyCyan.copy(0.5f)),
-                modifier = Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onNewPhoto)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.PhotoCamera, null, tint = SkyCyan, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("New Photo", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradientActionButton("New Video", onNewVideo, Modifier.weight(1f), Icons.Default.MovieCreation, testTag = "projects_new_video")
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CharcoalElevated,
+                    border = BorderStroke(0.8.dp, CharcoalOutline),
+                    modifier = Modifier.weight(0.9f).height(48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onNewPhoto)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(Icons.Default.PhotoCamera, null, tint = SkyCyan, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Photo", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CharcoalElevated,
+                    border = BorderStroke(0.8.dp, CharcoalOutline),
+                    modifier = Modifier.height(48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpenUploadXml)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Default.Code, "Import XML", tint = SkyCyan, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search projects...", color = TextTertiary) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                trailingIcon = {
+                    IconButton(onClick = {
+                        sortMode = when (sortMode) {
+                            "Recent" -> "Name"
+                            "Name" -> "Duration"
+                            else -> "Recent"
+                        }
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort: $sortMode", tint = SkyCyan)
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("projects_search_input")
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("All", "Recent", "Video", "Photo", "Drafts", "Imported")) { tab ->
+                    FilterChip(
+                        selected = filterTab == tab,
+                        onClick = { filterTab = tab },
+                        label = { Text(tab) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SkyCyan,
+                            selectedLabelColor = ObsidianBlack
+                        )
+                    )
                 }
             }
         }
 
-        if (localProjects.isEmpty() && unlinkedCloudProjects.isEmpty()) {
+        if (filteredLocal.isEmpty() && unlinkedCloudProjects.isEmpty()) {
             when {
                 !isGuestMode && projectsState is CloudUiState.Loading -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = ElectricViolet)
+                        CircularProgressIndicator(color = SkyCyan)
                     }
                 }
                 !isGuestMode && projectsState is CloudUiState.Error -> {
@@ -742,27 +944,37 @@ fun MyProjectsScreen(
                 else -> {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.FolderOpen, null, tint = TextTertiary, modifier = Modifier.size(56.dp))
+                            Icon(Icons.Default.FolderOpen, null, tint = TextTertiary, modifier = Modifier.size(52.dp))
                             Spacer(Modifier.height(10.dp))
-                            Text("No saved projects yet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                            Text("Tap New Video or New Photo to start editing.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text(
+                                if (localProjects.isEmpty()) "No saved projects yet" else "No matching projects",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextPrimary
+                            )
+                            Text(
+                                if (localProjects.isEmpty()) "Tap New Video, Photo, or Import XML to start." else "Try clearing your search or switching category filters.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 100.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (localProjects.isNotEmpty()) {
+                if (filteredLocal.isNotEmpty()) {
                     item {
-                        SectionHeader(
-                            title = "On This Device (${localProjects.size})",
-                            subtitle = "Tap any project to reopen, rename, duplicate, or delete"
+                        Text(
+                            text = "On this device (${filteredLocal.size}) • Sorted by $sortMode",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                         )
                     }
-                    items(localProjects, key = { it.id }) { rec ->
+                    items(filteredLocal, key = { it.id }) { rec ->
                         ProjectSummaryRow(
                             project = rec.toEditorProject(),
                             updatedAtMs = rec.updatedAtMs,
@@ -887,19 +1099,43 @@ fun MyProjectsScreen(
 @Composable
 fun TemplatesLibraryScreen(
     onBack: () -> Unit,
-    onSelectTemplate: (CreativeTemplate) -> Unit
+    onSelectTemplate: (CreativeTemplate) -> Unit,
+    userTemplates: List<UserTemplateRecord> = emptyList(),
+    onDeleteUserTemplate: (String) -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
-    val categories = listOf("All", "Reels", "Typography", "Intros", "Outros", "Vlogs")
-    val filtered = remember(selectedCategory) {
-        if (selectedCategory == "All") BuiltInStudioCatalog.templates
-        else BuiltInStudioCatalog.templates.filter { it.category == selectedCategory }
+    var searchQuery by remember { mutableStateOf("") }
+    val categories = remember {
+        listOf("All", "My Templates") + BuiltInStudioCatalog.templates.map { it.category }.distinct()
+    }
+    val filtered = remember(selectedCategory, searchQuery) {
+        BuiltInStudioCatalog.templates.filter { t ->
+            val catOk = selectedCategory == "All" || t.category == selectedCategory
+            val qOk = searchQuery.isBlank() || t.title.contains(searchQuery.trim(), ignoreCase = true) ||
+                t.category.contains(searchQuery.trim(), ignoreCase = true)
+            selectedCategory != "My Templates" && catOk && qOk
+        }
+    }
+    val filteredUser = remember(userTemplates, searchQuery, selectedCategory) {
+        if (selectedCategory != "My Templates" && selectedCategory != "All") emptyList()
+        else userTemplates.filter {
+            searchQuery.isBlank() || it.title.contains(searchQuery.trim(), ignoreCase = true)
+        }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        StudioTopBar(title = "Templates Library", subtitle = "Tap any template to load into studio", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
+        StudioTopBar(title = "Templates", subtitle = "Tap any template to open in Neo Video", onBack = onBack)
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search templates...", color = TextTertiary) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(categories) { cat ->
@@ -908,20 +1144,45 @@ fun TemplatesLibraryScreen(
                     onClick = { selectedCategory = cat },
                     label = { Text(cat) },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricViolet,
-                        selectedLabelColor = TextPrimary
+                        selectedContainerColor = SkyCyan,
+                        selectedLabelColor = ObsidianBlack
                     )
                 )
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 160.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(filtered) { template ->
-                TemplatePreviewCard(template = template, onClick = { onSelectTemplate(template) })
+        if (selectedCategory == "My Templates" && filteredUser.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                EmptyStateCard(
+                    icon = Icons.Default.GridView,
+                    title = "No saved templates yet",
+                    subtitle = "Save any edited project as a reusable template to see it here.",
+                    accent = SkyCyan
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 160.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(filteredUser, key = { "u_${it.id}" }) { ut ->
+                    StudioCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(ut.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                            IconButton(onClick = { onDeleteUserTemplate(ut.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete template", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Text("${ut.aspectRatio} • ${ut.category}", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
+                    }
+                }
+                items(filtered) { template ->
+                    TemplatePreviewCard(template = template, onClick = { onSelectTemplate(template) })
+                }
             }
         }
     }
@@ -934,13 +1195,13 @@ fun EffectsAndFiltersStoreScreen(
     onApplyFilter: (BuiltInFilter) -> Unit
 ) {
     var selectedCat by remember { mutableStateOf("All") }
-    val categories = listOf("All", "Cinema", "Film", "Warm", "Moody", "Portrait")
+    val categories = BuiltInStudioCatalog.filterCategories
     val itemsList = remember(selectedCat) {
         if (selectedCat == "All") BuiltInStudioCatalog.filters
         else BuiltInStudioCatalog.filters.filter { it.category == selectedCat }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         StudioTopBar(title = "Effects & LUT Store", subtitle = "Preview & apply cinematic color packs", onBack = onBack)
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -953,7 +1214,7 @@ fun EffectsAndFiltersStoreScreen(
                     label = { Text(cat) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ElectricViolet,
-                        selectedLabelColor = TextPrimary
+                        selectedLabelColor = ObsidianBlack
                     )
                 )
             }

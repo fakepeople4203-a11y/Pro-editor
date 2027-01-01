@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
@@ -87,14 +88,20 @@ import com.example.model.VideoClipItem
 import com.example.ui.theme.CharcoalElevated
 import com.example.ui.theme.CharcoalHigh
 import com.example.ui.theme.CharcoalOutline
+import com.example.ui.theme.CharcoalOutlineSubtle
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.ErrorRose
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.SecondaryBackground
 import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.StudioCoralPink
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TrackAudio
 import com.example.ui.theme.TrackOverlay
 import com.example.ui.theme.TrackText
 import com.example.ui.theme.TrackVideo
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.EditorStudioUiState
 import com.example.viewmodel.EditorViewModel
 import com.example.viewmodel.TimelineTarget
@@ -110,7 +117,7 @@ private val LANE_GAP = 4.dp
 private val HEADER_WIDTH = 56.dp
 private val TRIM_HANDLE_TOUCH_WIDTH = 16.dp
 private val TRIM_HANDLE_VISUAL_WIDTH = 6.dp
-private val SNAP_GUIDE_COLOR = Color(0xFFF59E0B)
+private val SNAP_GUIDE_COLOR = WarningAmber
 
 /**
  * Touch-based multi-track timeline editor:
@@ -159,8 +166,8 @@ fun MultiTrackTimeline(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF14161C))
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .background(SecondaryBackground)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         // Primary timeline control toolbar: Frame Step, Timecode, Split, Duplicate, Delete, Undo/Redo
@@ -180,7 +187,7 @@ fun MultiTrackTimeline(
             Text(
                 text = formatTimecode(state.playheadMs, state.exportSettings.fps),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = SkyCyan,
+                color = StudioCoralPink,
                 maxLines = 1
             )
             IconButton(
@@ -198,7 +205,7 @@ fun MultiTrackTimeline(
                 Icon(
                     Icons.Default.ContentCut,
                     "Split at playhead",
-                    tint = if (hasActiveItem) SkyCyan else TextSecondary.copy(0.35f),
+                    tint = if (hasActiveItem) StudioCoralPink else TextSecondary.copy(0.35f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -222,7 +229,7 @@ fun MultiTrackTimeline(
                 Icon(
                     Icons.Default.DeleteOutline,
                     "Delete selected",
-                    tint = if (hasActiveItem) Color(0xFFF87171) else TextSecondary.copy(0.35f),
+                    tint = if (hasActiveItem) ErrorRose else TextSecondary.copy(0.35f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -254,7 +261,7 @@ fun MultiTrackTimeline(
                 onClick = { editorViewModel.setTimelineZoom(state.timelineZoom - 0.3f) },
                 modifier = Modifier.testTag("timeline_zoom_out_button")
             ) {
-                Icon(Icons.Default.ZoomOut, "Zoom out timeline", tint = TextSecondary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.ZoomOut, "Zoom out timeline", tint = TextSecondary, modifier = Modifier.size(19.dp))
             }
             Text(
                 "${"%.1f".format(state.timelineZoom)}x",
@@ -266,7 +273,7 @@ fun MultiTrackTimeline(
                 onClick = { editorViewModel.setTimelineZoom(state.timelineZoom + 0.3f) },
                 modifier = Modifier.testTag("timeline_zoom_in_button")
             ) {
-                Icon(Icons.Default.ZoomIn, "Zoom in timeline", tint = TextSecondary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.ZoomIn, "Zoom in timeline", tint = TextSecondary, modifier = Modifier.size(19.dp))
             }
         }
 
@@ -275,10 +282,10 @@ fun MultiTrackTimeline(
             value = state.playheadMs.toFloat().coerceIn(0f, totalMs.toFloat()),
             onValueChange = { editorViewModel.seekPlayheadTo(it.toLong()) },
             valueRange = 0f..totalMs.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = SkyCyan, activeTrackColor = ElectricViolet, inactiveTrackColor = CharcoalOutline),
+            colors = SliderDefaults.colors(thumbColor = StudioCoralPink, activeTrackColor = StudioCoralPink, inactiveTrackColor = CharcoalOutline),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(18.dp)
+                .height(16.dp)
                 .testTag("timeline_playhead_slider")
         )
 
@@ -286,7 +293,7 @@ fun MultiTrackTimeline(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 216.dp)
+                .heightIn(max = 196.dp)
                 .verticalScroll(vScroll)
         ) {
             // Sticky Left Track Headers (V2, V1, Overlay, A1, A2)
@@ -314,7 +321,7 @@ fun MultiTrackTimeline(
                     onToggleLocked = { editorViewModel.updateTracksMeta { it.copy(videoLocked = !it.videoLocked) } }
                 )
                 TrackHeaderCell(
-                    label = "OV",
+                    label = "T/S",
                     tint = TrackText,
                     visible = state.tracksMeta.overlayVisible,
                     locked = state.tracksMeta.overlayLocked,
@@ -397,12 +404,13 @@ fun MultiTrackTimeline(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(VIDEO_LANE_HEIGHT)
-                                .background(CharcoalElevated.copy(0.28f), RoundedCornerShape(6.dp))
+                                .background(CharcoalElevated.copy(0.32f), RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CharcoalOutlineSubtle, RoundedCornerShape(6.dp))
                                 .testTag("timeline_track_v2"),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (state.clips.none { it.trackIndex == 1 }) {
-                                Text("  V2 Overlay / B-Roll", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.45f))
+                                Text("  V2 Overlay / B-Roll", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.76f))
                             }
                         }
 
@@ -412,7 +420,8 @@ fun MultiTrackTimeline(
                                 .offset(y = VIDEO_LANE_HEIGHT + LANE_GAP)
                                 .fillMaxWidth()
                                 .height(VIDEO_LANE_HEIGHT)
-                                .background(CharcoalElevated.copy(0.42f), RoundedCornerShape(6.dp))
+                                .background(CharcoalElevated.copy(0.48f), RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CharcoalOutlineSubtle, RoundedCornerShape(6.dp))
                                 .testTag("timeline_track_v1"),
                             contentAlignment = Alignment.CenterStart
                         ) {
@@ -420,18 +429,19 @@ fun MultiTrackTimeline(
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = CharcoalHigh,
+                                    border = BorderStroke(0.8.dp, StudioCoralPink.copy(0.72f)),
                                     modifier = Modifier
                                         .padding(start = 4.dp)
                                         .height(VIDEO_LANE_HEIGHT - 4.dp)
-                                        .width(150.dp)
+                                        .width(152.dp)
                                         .clickable { onAddVideoClick() }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("+ Add Video Clip", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                        Text("+ Add Video Clip", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
                                     }
                                 }
                             } else if (state.clips.none { it.trackIndex == 0 }) {
-                                Text("  V1 Main Track", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.45f))
+                                Text("  V1 Main Track", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.76f))
                             }
                         }
 
@@ -515,10 +525,11 @@ fun MultiTrackTimeline(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(OVERLAY_LANE_HEIGHT)
-                                .background(CharcoalElevated.copy(0.45f), RoundedCornerShape(6.dp)),
+                                .background(CharcoalElevated.copy(0.42f), RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CharcoalOutlineSubtle, RoundedCornerShape(6.dp)),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            Text("  No overlay layers", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.55f))
+                            Text("  Text, Sticker & PIP Layers", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.76f))
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(LANE_GAP)) {
@@ -530,7 +541,7 @@ fun MultiTrackTimeline(
                                     val wDp = (((layer.endMs - layer.startMs).coerceAtLeast(500L) / 1000f) * pxPerSecDp).coerceAtLeast(52f).dp
                                     val trackColor = when (layer.type) {
                                         LayerType.TEXT -> TrackText
-                                        LayerType.STICKER -> Color(0xFFF59E0B)
+                                        LayerType.STICKER -> TrackText
                                         LayerType.SHAPE -> SkyCyan
                                         LayerType.IMAGE, LayerType.VIDEO_PIP -> TrackOverlay
                                     }
@@ -653,12 +664,13 @@ fun MultiTrackTimeline(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(AUDIO_LANE_HEIGHT)
-                                .background(CharcoalElevated.copy(0.38f), RoundedCornerShape(6.dp))
+                                .background(CharcoalElevated.copy(0.42f), RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CharcoalOutlineSubtle, RoundedCornerShape(6.dp))
                                 .testTag("timeline_track_a1"),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (state.audioTracks.none { it.trackIndex == 0 }) {
-                                Text("  A1 Audio Track", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.45f))
+                                Text("  A1 Audio Track", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.76f))
                             }
                         }
                         Box(
@@ -666,12 +678,13 @@ fun MultiTrackTimeline(
                                 .offset(y = AUDIO_LANE_HEIGHT + LANE_GAP)
                                 .fillMaxWidth()
                                 .height(AUDIO_LANE_HEIGHT)
-                                .background(CharcoalElevated.copy(0.28f), RoundedCornerShape(6.dp))
+                                .background(CharcoalElevated.copy(0.32f), RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CharcoalOutlineSubtle, RoundedCornerShape(6.dp))
                                 .testTag("timeline_track_a2"),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (state.audioTracks.none { it.trackIndex == 1 }) {
-                                Text("  A2 Music / SFX", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.45f))
+                                Text("  A2 Music / SFX", style = MaterialTheme.typography.labelSmall, color = TextSecondary.copy(0.76f))
                             }
                         }
 
@@ -771,7 +784,7 @@ fun MultiTrackTimeline(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .size(width = 10.dp, height = 8.dp)
-                            .background(SkyCyan, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                            .background(StudioCoralPink, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
                     )
                     Box(
                         modifier = Modifier
@@ -779,7 +792,7 @@ fun MultiTrackTimeline(
                             .offset(y = 6.dp)
                             .width(2.dp)
                             .height(totalTimelineContentHeight - 6.dp)
-                            .background(SkyCyan)
+                            .background(StudioCoralPink)
                     )
                 }
             }
@@ -805,7 +818,7 @@ private fun TimelineRuler(
 
     Box(
         modifier = modifier
-            .background(Color(0xFF191B21), RoundedCornerShape(5.dp))
+            .background(ObsidianBlack, RoundedCornerShape(5.dp))
             .pointerInput(pxPerSecPx, totalMs) {
                 detectTapGestures { offset ->
                     val ms = ((offset.x / pxPerSecPx) * 1000f).toLong().coerceIn(0L, totalMs)
@@ -882,8 +895,8 @@ private fun VideoTimelineClipBlock(
 
     Surface(
         shape = RoundedCornerShape(7.dp),
-        color = TrackVideo.copy(alpha = if (!trackVisible) 0.22f else if (isSelected) 0.92f else 0.60f),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) SkyCyan else CharcoalOutline),
+        color = TrackVideo.copy(alpha = if (!trackVisible) 0.22f else if (isSelected) 0.90f else 0.56f),
+        border = BorderStroke(if (isSelected) 1.8.dp else 0.8.dp, if (isSelected) TextPrimary else CharcoalOutline),
         modifier = modifier
             .height(VIDEO_LANE_HEIGHT)
             .width(widthDp)
@@ -941,7 +954,7 @@ private fun VideoTimelineClipBlock(
                         }
                     }
                 }
-                Box(modifier = Modifier.fillMaxSize().background(Color(0x66090D16)))
+                Box(modifier = Modifier.fillMaxSize().background(SecondaryBackground.copy(alpha = 0.56f)))
             }
 
             // Clip label & status badges
@@ -1090,7 +1103,7 @@ private fun AudioTimelineClipBlock(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(horizontal = if (canEdit) 18.dp else 6.dp)
-                    .background(Color(0x66090D16), RoundedCornerShape(3.dp))
+                    .background(SecondaryBackground.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
                     .padding(horizontal = 3.dp)
             )
 
@@ -1134,7 +1147,7 @@ private fun TrimEdgeHandle(
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barColor = if (isSelected) accentColor else Color.White.copy(0.65f)
+    val barColor = if (isSelected) accentColor else TextPrimary.copy(alpha = 0.62f)
     val shape = if (isLeft) {
         RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp)
     } else {
@@ -1174,7 +1187,7 @@ private fun TrimEdgeHandle(
                 modifier = Modifier
                     .width(2.dp)
                     .height(12.dp)
-                    .background(Color(0xFF0B0E17).copy(0.8f), RoundedCornerShape(1.dp))
+                    .background(SecondaryBackground.copy(alpha = 0.85f), RoundedCornerShape(1.dp))
             )
         }
     }
@@ -1196,36 +1209,50 @@ private fun TrackHeaderCell(
             .height(heightDp.coerceAtLeast(30.dp))
             .fillMaxWidth()
             .background(CharcoalElevated, RoundedCornerShape(6.dp))
-            .padding(horizontal = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .border(0.8.dp, CharcoalOutline, RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(6.dp)),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .clickable { onToggleVisible() }
-                .padding(2.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (!visible) {
-                Icon(Icons.Default.VisibilityOff, "Toggle track visibility", tint = TextSecondary.copy(0.4f), modifier = Modifier.size(14.dp))
-            } else if (icon != null) {
-                Icon(icon, "Toggle track visibility", tint = tint, modifier = Modifier.size(14.dp))
-            } else {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                    color = tint
-                )
-            }
-        }
-        Icon(
-            if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
-            contentDescription = "Toggle track lock",
-            tint = if (locked) SNAP_GUIDE_COLOR else TextSecondary.copy(0.55f),
-            modifier = Modifier
-                .size(14.dp)
-                .clickable { onToggleLocked() }
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(if (visible) tint else CharcoalOutline)
         )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable { onToggleVisible() }
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!visible) {
+                    Icon(Icons.Default.VisibilityOff, "Toggle track visibility", tint = TextSecondary.copy(0.45f), modifier = Modifier.size(13.dp))
+                } else if (icon != null) {
+                    Icon(icon, "Toggle track visibility", tint = tint, modifier = Modifier.size(14.dp))
+                } else {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                }
+            }
+            Icon(
+                if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                contentDescription = "Toggle track lock",
+                tint = if (locked) SNAP_GUIDE_COLOR else TextSecondary.copy(0.65f),
+                modifier = Modifier
+                    .size(13.dp)
+                    .clickable { onToggleLocked() }
+            )
+        }
     }
 }
 

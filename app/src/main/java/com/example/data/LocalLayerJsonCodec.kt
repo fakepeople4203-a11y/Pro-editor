@@ -17,6 +17,10 @@ import com.example.model.SpeedRampPoint
 import com.example.model.StudioLayer
 import com.example.model.StudioTextAlign
 import com.example.model.TextAnimationStyle
+import com.example.model.TextDirectionMode
+import com.example.model.TextInAnimation
+import com.example.model.TextLoopAnimation
+import com.example.model.TextOutAnimation
 import com.example.model.TextScriptFont
 import com.example.model.TracksMeta
 import com.example.model.VideoEffectItem
@@ -62,6 +66,9 @@ internal object LocalLayerJsonCodec {
                     put("strokeWidthDp", l.strokeWidthDp.toDouble())
                     put("cornerRadiusDp", l.cornerRadiusDp.toDouble())
                     put("shadowEnabled", l.shadowEnabled)
+                    put("shadowOpacity", l.shadowOpacity.toDouble())
+                    put("shadowBlurRadius", l.shadowBlurRadius.toDouble())
+                    put("shadowOffsetY", l.shadowOffsetY.toDouble())
                     put("glowEnabled", l.glowEnabled)
                     put("text", l.text)
                     put("font", l.font.name)
@@ -71,11 +78,21 @@ internal object LocalLayerJsonCodec {
                     put("letterSpacingEm", l.letterSpacingEm.toDouble())
                     put("lineHeightMultiplier", l.lineHeightMultiplier.toDouble())
                     put("textAlign", l.textAlign.name)
+                    put("textDirection", l.textDirection.name)
                     put("outlineEnabled", l.outlineEnabled)
                     put("backgroundPill", l.backgroundPill)
+                    put("backgroundColorHex", l.backgroundColorHex)
                     put("backgroundOpacity", l.backgroundOpacity.toDouble())
                     put("animation", l.animation.name)
+                    put("inAnimation", l.inAnimation.name)
+                    put("inDurationMs", l.inDurationMs)
+                    put("outAnimation", l.outAnimation.name)
+                    put("outDurationMs", l.outDurationMs)
+                    put("loopAnimation", l.loopAnimation.name)
+                    put("loopSpeed", l.loopSpeed.toDouble())
+                    put("animationDelayMs", l.animationDelayMs)
                     put("isRtl", l.isRtl)
+                    put("emojiStyle", l.emojiStyle)
                     put(
                         "keyframes",
                         JSONArray().apply {
@@ -169,6 +186,9 @@ internal object LocalLayerJsonCodec {
                         strokeWidthDp = o.optDouble("strokeWidthDp", 0.0).toFloat(),
                         cornerRadiusDp = o.optDouble("cornerRadiusDp", 14.0).toFloat(),
                         shadowEnabled = o.optBoolean("shadowEnabled", true),
+                        shadowOpacity = o.optDouble("shadowOpacity", 0.76).toFloat().coerceIn(0f, 1f),
+                        shadowBlurRadius = o.optDouble("shadowBlurRadius", 12.0).toFloat().coerceIn(0f, 40f),
+                        shadowOffsetY = o.optDouble("shadowOffsetY", 5.0).toFloat().coerceIn(-24f, 24f),
                         glowEnabled = o.optBoolean("glowEnabled", false),
                         text = o.optString("text", ""),
                         font = runCatching { TextScriptFont.valueOf(o.optString("font")) }
@@ -180,12 +200,28 @@ internal object LocalLayerJsonCodec {
                         lineHeightMultiplier = o.optDouble("lineHeightMultiplier", 1.2).toFloat(),
                         textAlign = runCatching { StudioTextAlign.valueOf(o.optString("textAlign")) }
                             .getOrDefault(StudioTextAlign.CENTER),
+                        textDirection = runCatching { TextDirectionMode.valueOf(o.optString("textDirection")) }
+                            .getOrDefault(TextDirectionMode.AUTO),
                         outlineEnabled = o.optBoolean("outlineEnabled", true),
                         backgroundPill = o.optBoolean("backgroundPill", false),
+                        backgroundColorHex = o.optLong("backgroundColorHex", 0xFF171717),
                         backgroundOpacity = o.optDouble("backgroundOpacity", 0.76).toFloat().coerceIn(0f, 1f),
                         animation = runCatching { TextAnimationStyle.valueOf(o.optString("animation")) }
                             .getOrDefault(TextAnimationStyle.FADE),
+                        inAnimation = runCatching { TextInAnimation.valueOf(o.optString("inAnimation")) }
+                            .getOrDefault(TextInAnimation.NONE),
+                        inDurationMs = o.optLong("inDurationMs", 500L).coerceIn(100L, 4000L),
+                        outAnimation = runCatching { TextOutAnimation.valueOf(o.optString("outAnimation")) }
+                            .getOrDefault(TextOutAnimation.NONE),
+                        outDurationMs = o.optLong("outDurationMs", 500L).coerceIn(100L, 4000L),
+                        loopAnimation = runCatching { TextLoopAnimation.valueOf(o.optString("loopAnimation")) }
+                            .getOrDefault(TextLoopAnimation.NONE),
+                        loopSpeed = o.optDouble("loopSpeed", 1.0).toFloat().coerceIn(0.25f, 3f),
+                        animationDelayMs = o.optLong("animationDelayMs", 0L).coerceIn(0L, 5000L),
                         isRtl = o.optBoolean("isRtl", false),
+                        emojiStyle = o.optString("emojiStyle", "ANDROID").let {
+                            if (it.equals("IOS_INSPIRED", ignoreCase = true)) "IOS_INSPIRED" else "ANDROID"
+                        },
                         keyframes = kfs,
                         masks = decodeMasks(o.optJSONArray("masks"))
                     )
@@ -371,7 +407,7 @@ internal object LocalLayerJsonCodec {
                         intensity = o.optDouble("intensity", 0.5).toFloat().coerceIn(0f, 1f),
                         enabled = o.optBoolean("enabled", true),
                         order = o.optInt("order", i),
-                        paramHex = o.optLong("paramHex", 0xFF8B6BFF)
+                        paramHex = o.optLong("paramHex", 0xFFD58B72)
                     )
                 )
             }

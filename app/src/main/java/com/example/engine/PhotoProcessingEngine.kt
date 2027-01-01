@@ -244,7 +244,7 @@ object PhotoProcessingEngine {
             finalCanvas.drawText(stickerLabel, bx + padX, by + txtPaint.textSize + padY * 0.5f, txtPaint)
         }
 
-        // 10. Optional Yaseen Edits creator watermark
+        // 10. Optional Yaseen EditX creator watermark
         if (includeWatermark) {
             drawCreatorWatermark(finalCanvas, outW, outH)
         }
@@ -255,7 +255,7 @@ object PhotoProcessingEngine {
     fun renderCollageBitmap(bitmaps: List<Bitmap>, outSize: Int = 1440): Bitmap {
         val result = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        canvas.drawColor(Color.parseColor("#0B0D14"))
+        canvas.drawColor(Color.parseColor("#171717"))
         if (bitmaps.isEmpty()) return result
 
         val gap = 16f
@@ -302,25 +302,25 @@ object PhotoProcessingEngine {
         return result
     }
 
-    fun buildWatermarkOverlayBitmap(width: Int, height: Int, text: String = "Yaseen Edits • PRO EDITOR"): Bitmap {
+    fun buildWatermarkOverlayBitmap(width: Int, height: Int, text: String = "Yaseen EditX • PRO EDITOR"): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         drawCreatorWatermark(canvas, width, height, text)
         return bmp
     }
 
-    fun drawCreatorWatermark(canvas: Canvas, width: Int, height: Int, text: String = "Yaseen Edits") {
+    fun drawCreatorWatermark(canvas: Canvas, width: Int, height: Int, text: String = "Yaseen EditX") {
         val fontSize = (width * 0.032f).coerceIn(18f, 44f)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(145, 10, 12, 20)
         }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(120, 139, 107, 255)
+            color = Color.argb(145, 213, 139, 114)
             style = Paint.Style.STROKE
             strokeWidth = 2f
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 243, 244, 250)
+            color = Color.argb(235, 242, 238, 231)
             textSize = fontSize
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             letterSpacing = 0.06f
@@ -347,63 +347,101 @@ object PhotoProcessingEngine {
         width: Int,
         height: Int
     ) {
-        val fontRes = when (layer.font) {
-            TextScriptFont.DISPLAY -> R.font.space_grotesk
-            TextScriptFont.CLEAN -> R.font.plus_jakarta_sans
-            TextScriptFont.MONO -> R.font.jetbrains_mono
-            TextScriptFont.URDU -> R.font.noto_nastaliq_urdu
-            TextScriptFont.ARABIC -> R.font.cairo
-            TextScriptFont.CUSTOM -> R.font.space_grotesk
-        }
-        val tf = try {
-            ResourcesCompat.getFont(context, fontRes) ?: Typeface.DEFAULT_BOLD
-        } catch (_: Exception) {
-            Typeface.DEFAULT_BOLD
-        }
+        if (layer.text.isBlank()) return
+        val hasArabic = FontFileValidator.containsArabicOrUrdu(layer.text)
+        val resolvedRtl = FontFileValidator.resolveIsRtl(layer.text, layer.textDirection, layer.isRtl)
+        val tf = LayerCompositor.resolveTypeface(
+            context = context,
+            font = layer.font,
+            customPath = layer.customFontPath,
+            bold = layer.font != TextScriptFont.URDU,
+            textHint = layer.text
+        )
         val textSizePx = (width * (layer.fontSizeSp / 320f)).coerceIn(22f, 160f)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val maxTextW = (width * 0.88f).toInt().coerceAtLeast(100)
+        val paint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = tf
             textSize = textSizePx
-            textAlign = Paint.Align.CENTER
+            letterSpacing = 0f
             if (layer.shadowEnabled) {
                 setShadowLayer(12f, 0f, 4f, Color.argb(190, 0, 0, 0))
             }
         }
+        val align = when (layer.textAlign) {
+            com.example.model.StudioTextAlign.START -> if (resolvedRtl) android.text.Layout.Alignment.ALIGN_OPPOSITE else android.text.Layout.Alignment.ALIGN_NORMAL
+            com.example.model.StudioTextAlign.CENTER -> android.text.Layout.Alignment.ALIGN_CENTER
+            com.example.model.StudioTextAlign.END -> if (resolvedRtl) android.text.Layout.Alignment.ALIGN_NORMAL else android.text.Layout.Alignment.ALIGN_OPPOSITE
+        }
+        val textDir = when (layer.textDirection) {
+            com.example.model.TextDirectionMode.RTL -> android.text.TextDirectionHeuristics.RTL
+            com.example.model.TextDirectionMode.LTR -> android.text.TextDirectionHeuristics.LTR
+            com.example.model.TextDirectionMode.AUTO -> if (hasArabic || layer.isRtl) android.text.TextDirectionHeuristics.RTL else android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR
+        }
+        val layout = android.text.StaticLayout.Builder
+            .obtain(layer.text, 0, layer.text.length, paint, maxTextW)
+            .setAlignment(align)
+            .setTextDirection(textDir)
+            .setLineSpacing(0f, if (hasArabic && layer.font == TextScriptFont.URDU) 1.45f else 1.2f)
+            .setIncludePad(hasArabic)
+            .build()
+
+        var maxLineW = 0f
+        for (i in 0 until layout.lineCount) {
+            maxLineW = maxOf(maxLineW, layout.getLineWidth(i))
+        }
         val cx = width * layer.offsetXFraction.coerceIn(0.1f, 0.9f)
         val cy = height * layer.offsetYFraction.coerceIn(0.1f, 0.92f)
-        val tw = paint.measureText(layer.text)
+        val contentH = layout.height.toFloat()
+
+        canvas.save()
+        canvas.translate(cx - maxTextW / 2f, cy - contentH / 2f)
 
         if (layer.backgroundPill) {
+            val baseColor = layer.backgroundColorHex.toInt()
+            val alpha = (layer.backgroundOpacity.coerceIn(0f, 1f) * 255f).toInt()
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(175, 14, 16, 24)
+                color = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
             }
+            val bgLeft = (maxTextW - maxLineW) / 2f - 28f
+            val bgRight = (maxTextW + maxLineW) / 2f + 28f
             canvas.drawRoundRect(
-                RectF(cx - tw / 2f - 28f, cy - textSizePx - 8f, cx + tw / 2f + 28f, cy + 20f),
+                RectF(bgLeft, -14f, bgRight, contentH + 14f),
                 24f, 24f, pillPaint
             )
         }
 
         if (layer.outlineEnabled) {
-            val stroke = Paint(paint).apply {
+            val stroke = android.text.TextPaint(paint).apply {
+                clearShadowLayer()
                 style = Paint.Style.STROKE
-                strokeWidth = textSizePx * 0.1f
-                color = Color.argb(230, 7, 8, 13)
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = textSizePx * 0.08f
+                color = Color.argb(235, 23, 23, 23)
                 shader = null
             }
-            canvas.drawText(layer.text, cx, cy, stroke)
+            val strokeLayout = android.text.StaticLayout.Builder
+                .obtain(layer.text, 0, layer.text.length, stroke, maxTextW)
+                .setAlignment(align)
+                .setTextDirection(textDir)
+                .setLineSpacing(0f, if (hasArabic && layer.font == TextScriptFont.URDU) 1.45f else 1.2f)
+                .setIncludePad(hasArabic)
+                .build()
+            strokeLayout.draw(canvas)
         }
 
         val startColor = layer.colorHex.toInt()
         val endColor = layer.gradientEndHex?.toInt()
         if (endColor != null) {
             paint.shader = LinearGradient(
-                cx - tw / 2f, cy - textSizePx, cx + tw / 2f, cy,
+                (maxTextW - maxLineW) / 2f, 0f, (maxTextW + maxLineW) / 2f, contentH,
                 startColor, endColor, Shader.TileMode.CLAMP
             )
         } else {
             paint.color = startColor
         }
-        canvas.drawText(layer.text, cx, cy, paint)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private fun applyFastSharpen(src: Bitmap, amount: Float): Bitmap {

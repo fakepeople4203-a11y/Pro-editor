@@ -3,18 +3,21 @@ package com.example.engine
 import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.media.MediaMetadataRetriever
-import java.util.concurrent.atomic.AtomicBoolean
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
@@ -63,29 +66,135 @@ data class VideoMetadataInfo(
 object VideoExportEngine {
 
     private var activeTransformer: Transformer? = null
+    private var activeOutputFile: File? = null
+    private val exportGeneration = AtomicLong(0L)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var progressRunnable: Runnable? = null
 
-    // Tracked bitmap buffers recycled on completion, error, OR mid-export cancel (4GB RAM safety)
+    // Tracked bitmap buffers recycled safely (deferred) on completion, error, OR mid-export cancel (4GB RAM safety)
     private var activeLayerBitmaps: Map<String, Bitmap> = emptyMap()
     private var activeReusableOverlayBitmap: Bitmap? = null
 
-    fun extractVideoMetadata(context: Context, uri: Uri): VideoMetadataInfo {
+    /**
+     * Verifies that an exported MP4 file exists, is non-empty, contains a real video track,
+     * and reports a positive playable duration using [MediaMetadataRetriever].
+     */
+    fun verifyPlayableVideo(context: Context, file: File): Result<VideoMetadataInfo> {
+        if (!file.exists()) {
+            return Result.failure(IllegalStateException("Exported MP4 file does not exist on disk."))
+        }
+        if (file.length() <= 1024L) {
+            return Result.failure(IllegalStateException("Exported MP4 file is empty or incomplete (${file.length()} bytes)."))
+        }
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (hasVideo == "no" || hasVideo == null && durationMs <= 0L) {
+                return Result.failure(IllegalStateException("Exported MP4 does not contain a playable video track."))
+            }
+            if (durationMs <= 0L) {
+                return Result.failure(IllegalStateException("Exported MP4 has invalid duration (0 ms)."))
+            }
+            Result.success(
+                VideoMetadataInfo(
+                    durationMs = durationMs,
+                    width = width.coerceAtLeast(1),
+                    height = height.coerceAtLeast(1),
+                    rotationDegrees = rotation
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException("Exported MP4 failed playability verification: ${e.localizedMessage ?: e.javaClass.simpleName}", e)
+            )
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    internal fun buildPlaybackPreviewIntent(context: Context, file: File, galleryUri: Uri?): Intent {
+        val uri = galleryUri ?: FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/mp4")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun openExportedVideoPreview(context: Context, file: File, galleryUri: Uri?): Result<Unit> {
+        return runCatching {
+            val intent = buildPlaybackPreviewIntent(context, file, galleryUri)
+            context.startActivity(Intent.createChooser(intent, "Preview Exported Video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun openInGallery(context: Context, galleryUri: Uri): Result<Unit> {
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(galleryUri, "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    internal fun shouldIncludeAudioTrack(
+        segments: List<ClipTrackSegment>,
+        removeAudio: Boolean
+    ): Boolean {
+        if (removeAudio) return false
+        return segments.any { seg ->
+            val useReversed = seg.clip.reversed && seg.clip.reversedUri != null
+            !seg.clip.muted && !useReversed
+        }
+    }
+
+    fun probeVideoMetadata(context: Context, uri: Uri): Result<VideoMetadataInfo> {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
-            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 10_000L
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1080
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1920
+            val durationRaw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            VideoMetadataInfo(duration.coerceAtLeast(500L), width, height, rot)
-        } catch (_: Exception) {
-            VideoMetadataInfo(10_000L, 1080, 1920, 0)
+            if (hasVideo == "no") {
+                return Result.failure(IllegalArgumentException("Selected file does not contain a video track."))
+            }
+            if (durationRaw == null || durationRaw <= 0L) {
+                return Result.failure(IllegalArgumentException("Could not read valid video duration (unsupported or corrupt file)."))
+            }
+            Result.success(
+                VideoMetadataInfo(
+                    durationMs = durationRaw.coerceAtLeast(300L),
+                    width = if (width > 0) width else 1080,
+                    height = if (height > 0) height else 1920,
+                    rotationDegrees = rot
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("Unsupported or unreadable video file: ${e.localizedMessage ?: e.javaClass.simpleName}", e))
         } finally {
             try {
                 retriever.release()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    fun extractVideoMetadata(context: Context, uri: Uri): VideoMetadataInfo {
+        return probeVideoMetadata(context, uri).getOrElse {
+            VideoMetadataInfo(10_000L, 1080, 1920, 0)
         }
     }
 
@@ -185,11 +294,13 @@ object VideoExportEngine {
         }
 
         cancelActiveExport()
+        val generation = exportGeneration.incrementAndGet()
 
         val outputFile = File(exportDir, "ProEditor_${System.currentTimeMillis()}.mp4")
+        activeOutputFile = outputFile
         val targetRatio = customCanvas.toFloatRatio(aspectRatio)
-        val rawHeight = exportSettings.resolutionHeight.coerceIn(720, 2160)
-        val targetHeight = evenDimension(rawHeight, 720, 2160)
+        val rawHeight = exportSettings.resolutionHeight.coerceIn(480, 2160)
+        val targetHeight = evenDimension(rawHeight, 480, 2160)
         val targetWidth = evenDimension((targetHeight * targetRatio).toInt(), 360, 3840)
 
         // Pre-decode overlay bitmaps once, capped at 720px on 4GB RAM devices (960px otherwise)
@@ -261,6 +372,9 @@ object VideoExportEngine {
 
             val dynamicOverlay = object : BitmapOverlay() {
                 override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                    if (reusableBitmap.isRecycled) {
+                        return Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+                    }
                     val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
                     reusableCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
@@ -298,9 +412,12 @@ object VideoExportEngine {
         val useDualTrackCompositor = plan.isDualTrack
 
         fun buildVideoSequence(segments: List<ClipTrackSegment>): EditedMediaItemSequence {
-            val seqBuilder = EditedMediaItemSequence.Builder(
+            val trackTypes = if (shouldIncludeAudioTrack(segments, removeAudio)) {
                 setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
-            )
+            } else {
+                setOf(C.TRACK_TYPE_VIDEO)
+            }
+            val seqBuilder = EditedMediaItemSequence.Builder(trackTypes)
             segments.forEach { segment ->
                 if (segment.gapMs > 0L) {
                     seqBuilder.addGap(segment.gapMs * 1000L)
@@ -310,9 +427,18 @@ object VideoExportEngine {
                 val mediaBuilder = MediaItem.Builder().setUri(clip.effectiveUri)
 
                 if (!useReversed) {
+                    val probedDurMs = probeVideoMetadata(appContext, clip.effectiveUri).getOrNull()?.durationMs
+                    val safeStartMs = clip.trimStartMs.coerceAtLeast(0L)
+                    val rawEndMs = clip.trimEndMs.coerceAtLeast(safeStartMs + 300L)
+                    val safeEndMs = if (probedDurMs != null && probedDurMs > 300L) {
+                        rawEndMs.coerceAtMost(probedDurMs)
+                    } else {
+                        rawEndMs
+                    }
+                    val clampedStartMs = if (safeEndMs > safeStartMs + 100L) safeStartMs else 0L
                     val clipConfig = MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
-                        .setEndPositionMs(clip.trimEndMs.coerceAtLeast(clip.trimStartMs + 300L))
+                        .setStartPositionMs(clampedStartMs)
+                        .setEndPositionMs(safeEndMs.coerceAtLeast(clampedStartMs + 100L))
                         .build()
                     mediaBuilder.setClippingConfiguration(clipConfig)
                 }
@@ -333,7 +459,11 @@ object VideoExportEngine {
                     effects = clip.effects,
                     vibrance = grade.vibrance,
                     gamma = grade.gamma,
-                    globalBlurRadius = grade.blurRadius
+                    globalBlurRadius = grade.blurRadius,
+                    globalVignette = grade.vignette,
+                    globalSharpen = grade.sharpen,
+                    globalGrain = grade.grain,
+                    globalFade = grade.fade
                 )
                 if (!advancedFx.isNoOp(targetWidth, targetHeight)) {
                     itemEffects.add(advancedFx)
@@ -353,7 +483,6 @@ object VideoExportEngine {
 
                 val itemBuilder = EditedMediaItem.Builder(mediaBuilder.build())
                     .setRemoveAudio(removeAudio || clip.muted || useReversed)
-                    .setFrameRate(exportSettings.fps.coerceIn(24, 60))
                     .setEffects(Effects(emptyList(), itemEffects))
 
                 val rawClipDurMs = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(300L)
@@ -381,7 +510,13 @@ object VideoExportEngine {
 
         // Each extra audio track gets its OWN sequence with an exact silent lead-in gap matching startOffsetMs
         if (tracksMeta.audioVisible && !removeAudio) {
-            val usableAudio = audioTracks.filter { !it.muted && it.uri != null }
+            val usableAudio = audioTracks.filter { track ->
+                if (track.muted || track.uri == null) return@filter false
+                // Gracefully skip unreadable/missing extra audio tracks rather than failing the video render
+                runCatching {
+                    appContext.contentResolver.openAssetFileDescriptor(track.uri, "r")?.use { true } ?: false
+                }.getOrDefault(false)
+            }
             usableAudio.forEach { track ->
                 val audioMedia = MediaItem.Builder()
                     .setUri(track.uri!!)
@@ -418,9 +553,11 @@ object VideoExportEngine {
         }
 
         val compositionBuilder = Composition.Builder(sequences)
-            .setVideoCompositorSettings(
+        if (useDualTrackCompositor) {
+            compositionBuilder.setVideoCompositorSettings(
                 VideoCompositorEngine.createVideoCompositorSettings(plan, targetWidth, targetHeight)
             )
+        }
         if (overlayEffect != null) {
             compositionBuilder.setEffects(Effects(emptyList(), listOf(overlayEffect)))
         }
@@ -437,6 +574,7 @@ object VideoExportEngine {
                     .setBitrate(targetBitrateBps)
                     .build()
             )
+            .setEnableFallback(true)
             .build()
 
         val transformer = Transformer.Builder(appContext)
@@ -448,9 +586,15 @@ object VideoExportEngine {
                     if (!callbackFired.compareAndSet(false, true)) return
                     stopProgressPolling()
                     activeTransformer = null
-                    recycleActiveBuffers()
-                    if (!outputFile.exists() || outputFile.length() == 0L) {
-                        onError("Render finished but no valid MP4 file was written.")
+                    activeOutputFile = null
+                    scheduleDeferredBufferRecycle(generation, layerBitmaps, activeReusableOverlayBitmap)
+                    val verifyResult = verifyPlayableVideo(appContext, outputFile)
+                    if (verifyResult.isFailure) {
+                        runCatching { outputFile.delete() }
+                        onError(
+                            verifyResult.exceptionOrNull()?.message
+                                ?: "Render finished but the MP4 failed playability verification."
+                        )
                         return
                     }
                     val galleryUri = saveVideoToMediaStore(appContext, outputFile, outputFile.name)
@@ -472,8 +616,9 @@ object VideoExportEngine {
                     if (!callbackFired.compareAndSet(false, true)) return
                     stopProgressPolling()
                     activeTransformer = null
-                    recycleActiveBuffers()
-                    outputFile.delete()
+                    activeOutputFile = null
+                    scheduleDeferredBufferRecycle(generation, layerBitmaps, activeReusableOverlayBitmap)
+                    runCatching { outputFile.delete() }
                     onError(
                         mapExportErrorMessage(
                             errorCode = exportException.errorCode,
@@ -491,12 +636,22 @@ object VideoExportEngine {
         try {
             transformer.start(composition, outputFile.absolutePath)
             startProgressPolling(transformer, codecLabel, onProgress)
+        } catch (e: OutOfMemoryError) {
+            if (callbackFired.compareAndSet(false, true)) {
+                stopProgressPolling()
+                activeTransformer = null
+                activeOutputFile = null
+                scheduleDeferredBufferRecycle(generation, layerBitmaps, activeReusableOverlayBitmap)
+                runCatching { outputFile.delete() }
+                onError("Out of memory starting export. Lower resolution to 720p or 480p and close background apps.")
+            }
         } catch (e: Exception) {
             if (callbackFired.compareAndSet(false, true)) {
                 stopProgressPolling()
                 activeTransformer = null
-                recycleActiveBuffers()
-                outputFile.delete()
+                activeOutputFile = null
+                scheduleDeferredBufferRecycle(generation, layerBitmaps, activeReusableOverlayBitmap)
+                runCatching { outputFile.delete() }
                 onError(e.localizedMessage ?: "Unable to start export engine.")
             }
         }
@@ -536,20 +691,45 @@ object VideoExportEngine {
 
     @OptIn(UnstableApi::class)
     fun cancelActiveExport() {
+        val gen = exportGeneration.incrementAndGet()
         stopProgressPolling()
         try {
             activeTransformer?.cancel()
         } catch (_: Exception) {
         }
         activeTransformer = null
-        recycleActiveBuffers()
+        activeOutputFile?.let { partial ->
+            runCatching {
+                if (partial.exists()) partial.delete()
+            }
+        }
+        activeOutputFile = null
+        val bitmapsToFree = activeLayerBitmaps
+        val overlayToFree = activeReusableOverlayBitmap
+        activeLayerBitmaps = emptyMap()
+        activeReusableOverlayBitmap = null
+        scheduleDeferredBufferRecycle(gen, bitmapsToFree, overlayToFree)
     }
 
-    private fun recycleActiveBuffers() {
-        activeLayerBitmaps.values.forEach { runCatching { if (!it.isRecycled) it.recycle() } }
+    internal fun setActiveOutputFileForTest(file: File?) {
+        activeOutputFile = file
+    }
+
+    private fun scheduleDeferredBufferRecycle(
+        generation: Long,
+        layerBitmaps: Map<String, Bitmap>,
+        overlayBitmap: Bitmap?
+    ) {
+        if (layerBitmaps.isEmpty() && overlayBitmap == null) return
         activeLayerBitmaps = emptyMap()
-        activeReusableOverlayBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
         activeReusableOverlayBitmap = null
+        // Defer recycling briefly so Media3's GL thread finishes any in-flight texture upload safely
+        mainHandler.postDelayed({
+            if (exportGeneration.get() == generation || activeTransformer == null) {
+                layerBitmaps.values.forEach { runCatching { if (!it.isRecycled) it.recycle() } }
+                overlayBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+            }
+        }, 600L)
     }
 
     private fun stopProgressPolling() {
@@ -558,8 +738,9 @@ object VideoExportEngine {
     }
 
     private fun saveVideoToMediaStore(context: Context, sourceFile: File, displayName: String): Uri? {
+        val resolver = context.contentResolver
+        var insertedUri: Uri? = null
         return try {
-            val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -569,7 +750,10 @@ object VideoExportEngine {
                 }
             }
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-            resolver.openOutputStream(uri)?.use { out ->
+            insertedUri = uri
+            val outStream = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("MediaStore returned null output stream.")
+            outStream.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -579,6 +763,9 @@ object VideoExportEngine {
             }
             uri
         } catch (_: Exception) {
+            insertedUri?.let { orphan ->
+                runCatching { resolver.delete(orphan, null, null) }
+            }
             null
         }
     }

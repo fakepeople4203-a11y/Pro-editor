@@ -14,7 +14,9 @@ data class EvaluatedLayerTransform(
     val scale: Float,
     val rotationDegrees: Float,
     val opacity: Float,
+    val extraTranslateXFraction: Float = 0f,
     val extraTranslateYFraction: Float = 0f,
+    val glowPulseFactor: Float = 1f,
     val typewriterVisibleChars: Int? = null
 )
 
@@ -81,7 +83,7 @@ object KeyframeEngine {
 
     /**
      * Evaluates the interpolated transform state of a StudioLayer at timeline timestamp [timeMs],
-     * combining layer keyframes (if any) with text preset animations.
+     * combining layer keyframes with independent IN, OUT, and LOOP animations (or legacy single preset).
      */
     fun evaluateLayerAt(layer: StudioLayer, timeMs: Long): EvaluatedLayerTransform {
         var posX = layer.posX
@@ -130,12 +132,141 @@ object KeyframeEngine {
             }
         }
 
-        // Layer entrance / text animation preset blended cleanly over keyframe values
-        val localElapsed = (timeMs - layer.startMs).coerceAtLeast(0L)
         val duration = (layer.endMs - layer.startMs).coerceAtLeast(400L)
+        val rawElapsed = (timeMs - layer.startMs).coerceAtLeast(0L)
+        val delay = layer.animationDelayMs.coerceIn(0L, (duration - 200L).coerceAtLeast(0L))
+        val localElapsed = (rawElapsed - delay).coerceAtLeast(0L)
+        val remaining = (layer.endMs - timeMs).coerceAtLeast(0L)
+
+        var extraX = 0f
         var extraY = 0f
+        var glowPulse = 1f
         var visibleChars: Int? = null
-        if (layer.text.isNotEmpty()) {
+
+        val hasModernAnim = layer.inAnimation != com.example.model.TextInAnimation.NONE ||
+            layer.outAnimation != com.example.model.TextOutAnimation.NONE ||
+            layer.loopAnimation != com.example.model.TextLoopAnimation.NONE
+
+        val canAnimate = layer.text.isNotEmpty() || layer.stickerText.isNotEmpty() ||
+            layer.type == com.example.model.LayerType.STICKER ||
+            layer.type == com.example.model.LayerType.SHAPE ||
+            layer.type == com.example.model.LayerType.TEXT
+
+        if (canAnimate && hasModernAnim) {
+            if (rawElapsed < delay && layer.inAnimation != com.example.model.TextInAnimation.NONE) {
+                opacity = 0f
+            } else {
+                // 1. IN animation
+                val inDur = layer.inDurationMs.coerceIn(100L, duration).toFloat()
+                if (localElapsed.toFloat() < inDur && layer.inAnimation != com.example.model.TextInAnimation.NONE) {
+                    val p = (localElapsed / inDur).coerceIn(0f, 1f)
+                    val eased = evaluateEasing(p, EasingType.EASE_OUT)
+                    when (layer.inAnimation) {
+                        com.example.model.TextInAnimation.NONE -> Unit
+                        com.example.model.TextInAnimation.FADE_IN -> opacity *= eased
+                        com.example.model.TextInAnimation.SLIDE_UP -> {
+                            extraY += (1f - eased) * 0.12f
+                            opacity *= eased
+                        }
+                        com.example.model.TextInAnimation.SLIDE_DOWN -> {
+                            extraY -= (1f - eased) * 0.12f
+                            opacity *= eased
+                        }
+                        com.example.model.TextInAnimation.SLIDE_LEFT -> {
+                            extraX += (1f - eased) * 0.18f
+                            opacity *= eased
+                        }
+                        com.example.model.TextInAnimation.SLIDE_RIGHT -> {
+                            extraX -= (1f - eased) * 0.18f
+                            opacity *= eased
+                        }
+                        com.example.model.TextInAnimation.ZOOM_IN -> {
+                            scale *= (0.45f + 0.55f * eased)
+                            opacity *= eased
+                        }
+                        com.example.model.TextInAnimation.POP -> {
+                            val overshoot = evaluateCubicBezier(p, 0.22f, 1.35f, 0.36f, 1f)
+                            scale *= (0.25f + 0.75f * overshoot).coerceAtLeast(0.1f)
+                            opacity *= (p * 1.4f).coerceIn(0f, 1f)
+                        }
+                        com.example.model.TextInAnimation.TYPEWRITER -> {
+                            val displayLen = layer.text.ifBlank { layer.name }.length
+                            if (displayLen > 0) {
+                                visibleChars = (displayLen * p).toInt().coerceIn(0, displayLen)
+                            }
+                        }
+                        com.example.model.TextInAnimation.BLUR_REVEAL -> {
+                            opacity *= eased
+                            scale *= (1.14f - 0.14f * eased)
+                        }
+                    }
+                }
+            }
+
+            // 2. LOOP animation (runs smoothly throughout visible clip duration)
+            if (layer.loopAnimation != com.example.model.TextLoopAnimation.NONE) {
+                val spd = layer.loopSpeed.coerceIn(0.25f, 3f)
+                val phase = (localElapsed / 1000.0) * spd * 2.0 * PI
+                when (layer.loopAnimation) {
+                    com.example.model.TextLoopAnimation.NONE -> Unit
+                    com.example.model.TextLoopAnimation.PULSE -> {
+                        scale *= (0.94f + 0.08f * sin(phase).toFloat())
+                    }
+                    com.example.model.TextLoopAnimation.FLOAT -> {
+                        extraY += (sin(phase * 0.65) * 0.024f).toFloat()
+                    }
+                    com.example.model.TextLoopAnimation.WIGGLE -> {
+                        rot += (sin(phase * 1.8) * 5.0f).toFloat()
+                    }
+                    com.example.model.TextLoopAnimation.GLOW_PULSE -> {
+                        glowPulse = 0.65f + 0.75f * ((sin(phase) + 1.0) * 0.5).toFloat()
+                    }
+                    com.example.model.TextLoopAnimation.BOUNCE -> {
+                        extraY -= abs(sin(phase * 0.9)).toFloat() * 0.045f
+                    }
+                    com.example.model.TextLoopAnimation.WAVE -> {
+                        extraX += (sin(phase * 0.55) * 0.025f).toFloat()
+                        extraY += (kotlin.math.cos(phase * 0.55) * 0.012f).toFloat()
+                    }
+                }
+            }
+
+            // 3. OUT animation (near end of layer duration)
+            val outDur = layer.outDurationMs.coerceIn(100L, duration).toFloat()
+            if (remaining.toFloat() < outDur && layer.outAnimation != com.example.model.TextOutAnimation.NONE) {
+                val p = (1f - (remaining / outDur)).coerceIn(0f, 1f)
+                val eased = evaluateEasing(p, EasingType.EASE_IN)
+                when (layer.outAnimation) {
+                    com.example.model.TextOutAnimation.NONE -> Unit
+                    com.example.model.TextOutAnimation.FADE_OUT -> opacity *= (1f - eased)
+                    com.example.model.TextOutAnimation.SLIDE_DOWN -> {
+                        extraY += eased * 0.12f
+                        opacity *= (1f - eased)
+                    }
+                    com.example.model.TextOutAnimation.SLIDE_UP -> {
+                        extraY -= eased * 0.12f
+                        opacity *= (1f - eased)
+                    }
+                    com.example.model.TextOutAnimation.SLIDE_LEFT -> {
+                        extraX -= eased * 0.18f
+                        opacity *= (1f - eased)
+                    }
+                    com.example.model.TextOutAnimation.SLIDE_RIGHT -> {
+                        extraX += eased * 0.18f
+                        opacity *= (1f - eased)
+                    }
+                    com.example.model.TextOutAnimation.ZOOM_OUT -> {
+                        scale *= (1f + 0.35f * eased)
+                        opacity *= (1f - eased)
+                    }
+                    com.example.model.TextOutAnimation.SHRINK -> {
+                        scale *= (1f - 0.72f * eased).coerceAtLeast(0.1f)
+                        opacity *= (1f - eased)
+                    }
+                }
+            }
+        } else if (canAnimate) {
+            // Legacy single-preset compatibility
             when (layer.animation) {
                 TextAnimationStyle.NONE -> Unit
                 TextAnimationStyle.FADE -> {
@@ -154,7 +285,10 @@ object KeyframeEngine {
                 TextAnimationStyle.TYPEWRITER -> {
                     val revealWindow = (duration * 0.6f).coerceIn(500f, 3500f)
                     val progress = (localElapsed / revealWindow).coerceIn(0f, 1f)
-                    visibleChars = (layer.text.length * progress).toInt().coerceIn(0, layer.text.length)
+                    val textLen = layer.text.length
+                    if (textLen > 0) {
+                        visibleChars = (textLen * progress).toInt().coerceIn(0, textLen)
+                    }
                 }
                 TextAnimationStyle.ZOOM_POP -> {
                     val f = evaluateEasing((localElapsed / 420f).coerceIn(0f, 1f), EasingType.EASE_OUT)
@@ -170,7 +304,9 @@ object KeyframeEngine {
             scale = scale.coerceIn(0.1f, 6f),
             rotationDegrees = rot,
             opacity = opacity.coerceIn(0f, 1f),
+            extraTranslateXFraction = extraX,
             extraTranslateYFraction = extraY,
+            glowPulseFactor = glowPulse,
             typewriterVisibleChars = visibleChars
         )
     }

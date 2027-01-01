@@ -5,52 +5,71 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
 
-private val ProEditorDarkColorScheme = darkColorScheme(
-    primary = SkyCyan,
-    onPrimary = ObsidianBlack,
-    primaryContainer = SkyCyanContainer,
-    onPrimaryContainer = TextPrimary,
-    secondary = ElectricViolet,
-    onSecondary = TextPrimary,
-    secondaryContainer = ElectricVioletContainer,
-    onSecondaryContainer = TextPrimary,
-    tertiary = IndigoAccent,
-    onTertiary = TextPrimary,
-    background = ObsidianBlack,
-    onBackground = TextPrimary,
-    surface = CharcoalBase,
-    onSurface = TextPrimary,
-    surfaceVariant = CharcoalElevated,
-    onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = ObsidianBlack,
-    surfaceContainerLow = CharcoalBase,
-    surfaceContainer = CharcoalElevated,
-    surfaceContainerHigh = CharcoalHigh,
-    surfaceContainerHighest = CharcoalHighest,
-    outline = CharcoalOutline,
-    outlineVariant = CharcoalOutlineSubtle,
-    error = ErrorRose,
-    onError = TextPrimary,
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = ErrorRose
-)
-
-private val ProEditorShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
-)
+val LocalAppearancePreferences = staticCompositionLocalOf { AppearancePreferences() }
+val LocalStudioPalette = staticCompositionLocalOf { resolveStudioPalette(AppearancePreferences()) }
 
 @Composable
-fun ProEditorTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = ProEditorDarkColorScheme,
-        typography = ProEditorTypography,
-        shapes = ProEditorShapes,
-        content = content
-    )
+fun ProEditorTheme(
+    appearance: AppearancePreferences = AppearancePreferences(),
+    content: @Composable () -> Unit
+) {
+    val palette = remember(appearance) { resolveStudioPalette(appearance) }
+    val colorScheme = remember(palette) {
+        darkColorScheme(
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primaryContainer,
+            onPrimaryContainer = palette.textPrimary,
+            secondary = palette.secondary,
+            onSecondary = palette.secondaryBackground,
+            secondaryContainer = palette.cardSurfaceSolid,
+            onSecondaryContainer = palette.textPrimary,
+            tertiary = palette.gold,
+            onTertiary = palette.secondaryBackground,
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.secondaryBackground,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.cardSurfaceSolid,
+            onSurfaceVariant = palette.textSecondary,
+            surfaceContainerLowest = palette.secondaryBackground,
+            surfaceContainerLow = palette.background,
+            surfaceContainer = palette.cardSurfaceSolid,
+            surfaceContainerHigh = palette.cardHigh,
+            surfaceContainerHighest = palette.border,
+            outline = palette.border,
+            outlineVariant = palette.borderSubtle,
+            error = ErrorRose,
+            onError = palette.secondaryBackground,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = ErrorRose
+        )
+    }
+    val corner = palette.cardCornerRadiusDp
+    val shapes = remember(corner) {
+        Shapes(
+            extraSmall = RoundedCornerShape((corner * 0.35f).coerceAtLeast(4f).dp),
+            small = RoundedCornerShape((corner * 0.6f).coerceAtLeast(6f).dp),
+            medium = RoundedCornerShape(corner.dp),
+            large = RoundedCornerShape((corner + 4f).dp),
+            extraLarge = RoundedCornerShape((corner + 8f).dp)
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalAppearancePreferences provides appearance,
+        LocalStudioPalette provides palette
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = ProEditorTypography,
+            shapes = shapes,
+            content = content
+        )
+    }
 }

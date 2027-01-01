@@ -36,7 +36,7 @@ data class EditorProject(
     val durationMs: Long = 0L,
     val clipCount: Long = 0L,
     val mediaUri: String = "",
-    val accentHex: String = "#8B6BFF",
+    val accentHex: String = "#A78BFA",
     val adjustmentsSummary: String = "Default Grade",
     val watermarkEnabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -73,7 +73,7 @@ data class CommunityPost(
     val caption: String = "",
     val mediaType: String = "VIDEO",
     val aspectRatio: String = "9:16",
-    val filterUsed: String = "Obsidian Neon",
+    val filterUsed: String = "Golden Hour",
     val visibility: String = "PUBLIC",
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
@@ -134,8 +134,8 @@ data class AppNotification(
 @IgnoreExtraProperties
 data class StudioConfig(
     @DocumentId val id: String = "",
-    val announcement: String = "Welcome to Pro Editor — Crafted by Yaseen Edits",
-    val featuredTemplateTitle: String = "Obsidian Neon Reel",
-    val creatorWatermarkText: String = "Yaseen Edits",
+    val announcement: String = "Welcome to Pro Editor — Crafted by Yaseen EditX",
+    val featuredTemplateTitle: String = "Warm Studio Reel",
+    val creatorWatermarkText: String = "Yaseen EditX",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

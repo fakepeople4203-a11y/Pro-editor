@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep midnight glass container base -->
+    <path
+        android:pathData="M24,10 L84,10 A14,14 0 0,1 98,24 L98,84 A14,14 0 0,1 84,98 L24,98 A14,14 0 0,1 10,84 L10,24 A14,14 0 0,1 24,10 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="10"
+                android:endX="98"
+                android:endY="98"
+                android:type="linear">
+                <item android:color="#1A1338" android:offset="0.0" />
+                <item android:color="#0F0B22" android:offset="0.55" />
+                <item android:color="#0B132B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner specular rim -->
+    <path
+        android:pathData="M24,11.5 L84,11.5 A12.5,12.5 0 0,1 96.5,24 L96.5,84 A12.5,12.5 0 0,1 84,96.5 L24,96.5 A12.5,12.5 0 0,1 11.5,84 L11.5,24 A12.5,12.5 0 0,1 24,11.5 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="10"
+                android:startY="10"
+                android:endX="98"
+                android:endY="98"
+                android:type="linear">
+                <item android:color="#80C4B5FD" android:offset="0.0" />
+                <item android:color="#2267DCEB" android:offset="0.5" />
+                <item android:color="#40FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Rear timeline ribbon blade (electric blue-violet) -->
+    <path
+        android:pathData="M24,62 L44,49 L44,61 L24,74 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="62"
+                android:endX="44"
+                android:endY="62"
+                android:type="linear">
+                <item android:color="#67DCEB" android:offset="0.0" />
+                <item android:color="#6366F1" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper timeline ribbon blade (silver-lavender) -->
+    <path
+        android:pathData="M24,39 L52,25 L52,37 L24,51 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="25"
+                android:endX="52"
+                android:endY="51"
+                android:type="linear">
+                <item android:color="#F1EEFF" android:offset="0.0" />
+                <item android:color="#A78BFA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Main sculpted prism play-blade (violet to cyan-blue) -->
+    <path
+        android:pathData="M42,27 C42,23.5 46,21.5 49,23.3 L83,44.2 C86,46 86,50.5 83,52.3 L49,74.2 C46,76.1 42,74 42,70.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="42"
+                android:startY="23"
+                android:endX="85"
+                android:endY="74"
+                android:type="linear">
+                <item android:color="#C4B5FD" android:offset="0.0" />
+                <item android:color="#8B5CF6" android:offset="0.45" />
+                <item android:color="#6366F1" android:offset="0.78" />
+                <item android:color="#67DCEB" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Facet specular reflection overlay -->
+    <path
+        android:pathData="M42,27 C42,23.5 46,21.5 49,23.3 L83,44.2 C84.5,45.1 85.2,46.7 85.2,48.3 L42,50 Z"
+        android:fillColor="#38FFFFFF" />
+
+    <!-- Bottom timeline accent bar -->
+    <path
+        android:pathData="M29,82 L79,82 A2.5,2.5 0 0,1 79,87 L29,87 A2.5,2.5 0 0,1 29,82 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="29"
+                android:startY="84"
+                android:endX="79"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#5567DCEB" android:offset="0.0" />
+                <item android:color="#E0C4B5FD" android:offset="0.5" />
+                <item android:color="#5567DCEB" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Precision keyframe diamond dot -->
+    <path
+        android:pathData="M54,79 L59,84.5 L54,90 L49,84.5 Z"
+        android:fillColor="#F5F3FF" />
+</vector>

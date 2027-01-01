@@ -74,7 +74,8 @@ fun LayerManagerPanel(
     editorViewModel: EditorViewModel,
     onAddTextClick: () -> Unit,
     onAddImageClick: () -> Unit,
-    onAddShapeClick: () -> Unit
+    onAddShapeClick: () -> Unit,
+    onEditTextLayer: ((StudioLayer) -> Unit)? = null
 ) {
     var renameLayer by remember { mutableStateOf<StudioLayer?>(null) }
     var renameDraft by remember { mutableStateOf("") }
@@ -169,6 +170,14 @@ fun LayerManagerPanel(
                         renameLayer = selected
                         renameDraft = selected.name
                     }) { Icon(Icons.Default.Edit, "Rename layer", tint = TextPrimary, modifier = Modifier.size(18.dp)) }
+                    if (selected.type == LayerType.TEXT && onEditTextLayer != null) {
+                        IconButton(
+                            onClick = { onEditTextLayer(selected) },
+                            modifier = Modifier.testTag("layer_edit_text_button")
+                        ) {
+                            Icon(Icons.Default.TextFields, "Edit text", tint = ElectricViolet, modifier = Modifier.size(18.dp))
+                        }
+                    }
                     IconButton(onClick = { editorViewModel.duplicateLayer(selected.id) }) {
                         Icon(Icons.Default.ContentCopy, "Duplicate layer", tint = SkyCyan, modifier = Modifier.size(18.dp))
                     }

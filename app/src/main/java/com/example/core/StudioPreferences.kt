@@ -41,6 +41,27 @@ class StudioPreferences(private val context: Context) {
     private val defaultAudioVolumeKey = floatPreferencesKey("default_audio_volume")
     private val defaultAudioFadeMsKey = longPreferencesKey("default_audio_fade_ms")
 
+    // Final Production Completion settings (Language, Privacy & Security, Notifications)
+    private val appLanguageKey = stringPreferencesKey("app_language")
+    private val privacyLocalOnlyKey = booleanPreferencesKey("privacy_local_only")
+    private val crashRecoveryEnabledKey = booleanPreferencesKey("crash_recovery_enabled")
+    private val notifyExportsKey = booleanPreferencesKey("notify_exports")
+    private val notifyAutoSaveKey = booleanPreferencesKey("notify_auto_save")
+    private val notifyCommunityKey = booleanPreferencesKey("notify_community")
+    private val emojiStyleModeKey = stringPreferencesKey("emoji_style_mode")
+
+    // Signature features settings (AI Edit Doctor, Style DNA, Emotion Sync)
+    private val doctorAutoScanKey = booleanPreferencesKey("doctor_auto_scan")
+    private val doctorAllowAutoFixKey = booleanPreferencesKey("doctor_allow_auto_fix")
+    private val doctorEnabledCategoriesKey = stringPreferencesKey("doctor_enabled_categories")
+    private val defaultStyleDnaIdKey = stringPreferencesKey("default_style_dna_id")
+    private val styleAutoExtractGradeKey = booleanPreferencesKey("style_auto_extract_grade")
+    private val defaultEmotionCategoryKey = stringPreferencesKey("default_emotion_category")
+    private val emotionAutoAnalyzeKey = booleanPreferencesKey("emotion_auto_analyze")
+    private val emotionBeatSyncKey = booleanPreferencesKey("emotion_beat_sync")
+    private val emotionAnimationIntensityKey = floatPreferencesKey("emotion_animation_intensity")
+    private val emotionApplyGradeKey = booleanPreferencesKey("emotion_apply_grade")
+
     val onboardingCompleted: Flow<Boolean> = context.studioDataStore.data.map {
         it[onboardingDoneKey] ?: false
     }
@@ -91,6 +112,74 @@ class StudioPreferences(private val context: Context) {
 
     val defaultAudioFadeMs: Flow<Long> = context.studioDataStore.data.map {
         (it[defaultAudioFadeMsKey] ?: 400L).coerceIn(0L, 2000L)
+    }
+
+    val appLanguage: Flow<String> = context.studioDataStore.data.map {
+        it[appLanguageKey] ?: "en"
+    }
+
+    val privacyLocalOnly: Flow<Boolean> = context.studioDataStore.data.map {
+        it[privacyLocalOnlyKey] ?: false
+    }
+
+    val crashRecoveryEnabled: Flow<Boolean> = context.studioDataStore.data.map {
+        it[crashRecoveryEnabledKey] ?: true
+    }
+
+    val notifyExports: Flow<Boolean> = context.studioDataStore.data.map {
+        it[notifyExportsKey] ?: true
+    }
+
+    val notifyAutoSave: Flow<Boolean> = context.studioDataStore.data.map {
+        it[notifyAutoSaveKey] ?: true
+    }
+
+    val notifyCommunity: Flow<Boolean> = context.studioDataStore.data.map {
+        it[notifyCommunityKey] ?: false
+    }
+
+    val emojiStyleMode: Flow<String> = context.studioDataStore.data.map {
+        it[emojiStyleModeKey] ?: "ANDROID"
+    }
+
+    val doctorAutoScan: Flow<Boolean> = context.studioDataStore.data.map {
+        it[doctorAutoScanKey] ?: true
+    }
+
+    val doctorAllowAutoFix: Flow<Boolean> = context.studioDataStore.data.map {
+        it[doctorAllowAutoFixKey] ?: true
+    }
+
+    val doctorEnabledCategoriesCsv: Flow<String> = context.studioDataStore.data.map {
+        it[doctorEnabledCategoriesKey] ?: "TEXT,MEDIA,AUDIO,TIMELINE,EXPORT,FONTS,COMPATIBILITY"
+    }
+
+    val defaultStyleDnaId: Flow<String> = context.studioDataStore.data.map {
+        it[defaultStyleDnaIdKey] ?: "dna_midnight_cinema"
+    }
+
+    val styleAutoExtractGrade: Flow<Boolean> = context.studioDataStore.data.map {
+        it[styleAutoExtractGradeKey] ?: true
+    }
+
+    val defaultEmotionCategory: Flow<String> = context.studioDataStore.data.map {
+        it[defaultEmotionCategoryKey] ?: "CINEMATIC"
+    }
+
+    val emotionAutoAnalyze: Flow<Boolean> = context.studioDataStore.data.map {
+        it[emotionAutoAnalyzeKey] ?: true
+    }
+
+    val emotionBeatSync: Flow<Boolean> = context.studioDataStore.data.map {
+        it[emotionBeatSyncKey] ?: true
+    }
+
+    val emotionAnimationIntensity: Flow<Float> = context.studioDataStore.data.map {
+        (it[emotionAnimationIntensityKey] ?: 1f).coerceIn(0.4f, 1.4f)
+    }
+
+    val emotionApplyGrade: Flow<Boolean> = context.studioDataStore.data.map {
+        it[emotionApplyGradeKey] ?: true
     }
 
     suspend fun setOnboardingCompleted(done: Boolean) {
@@ -145,5 +234,79 @@ class StudioPreferences(private val context: Context) {
 
     suspend fun setDefaultAudioFadeMs(fadeMs: Long) {
         context.studioDataStore.edit { it[defaultAudioFadeMsKey] = fadeMs.coerceIn(0L, 2000L) }
+    }
+
+    suspend fun setAppLanguage(langCode: String) {
+        val clean = when (langCode.lowercase()) {
+            "ur" -> "ur"
+            "ar" -> "ar"
+            else -> "en"
+        }
+        context.studioDataStore.edit { it[appLanguageKey] = clean }
+    }
+
+    suspend fun setPrivacyLocalOnly(enabled: Boolean) {
+        context.studioDataStore.edit { it[privacyLocalOnlyKey] = enabled }
+    }
+
+    suspend fun setCrashRecoveryEnabled(enabled: Boolean) {
+        context.studioDataStore.edit { it[crashRecoveryEnabledKey] = enabled }
+    }
+
+    suspend fun setNotifyExports(enabled: Boolean) {
+        context.studioDataStore.edit { it[notifyExportsKey] = enabled }
+    }
+
+    suspend fun setNotifyAutoSave(enabled: Boolean) {
+        context.studioDataStore.edit { it[notifyAutoSaveKey] = enabled }
+    }
+
+    suspend fun setNotifyCommunity(enabled: Boolean) {
+        context.studioDataStore.edit { it[notifyCommunityKey] = enabled }
+    }
+
+    suspend fun setEmojiStyleMode(modeId: String) {
+        val clean = if (modeId.equals("IOS_INSPIRED", ignoreCase = true)) "IOS_INSPIRED" else "ANDROID"
+        context.studioDataStore.edit { it[emojiStyleModeKey] = clean }
+    }
+
+    suspend fun setDoctorAutoScan(enabled: Boolean) {
+        context.studioDataStore.edit { it[doctorAutoScanKey] = enabled }
+    }
+
+    suspend fun setDoctorAllowAutoFix(enabled: Boolean) {
+        context.studioDataStore.edit { it[doctorAllowAutoFixKey] = enabled }
+    }
+
+    suspend fun setDoctorEnabledCategoriesCsv(csv: String) {
+        context.studioDataStore.edit { it[doctorEnabledCategoriesKey] = csv }
+    }
+
+    suspend fun setDefaultStyleDnaId(id: String) {
+        context.studioDataStore.edit { it[defaultStyleDnaIdKey] = id }
+    }
+
+    suspend fun setStyleAutoExtractGrade(enabled: Boolean) {
+        context.studioDataStore.edit { it[styleAutoExtractGradeKey] = enabled }
+    }
+
+    suspend fun setDefaultEmotionCategory(id: String) {
+        context.studioDataStore.edit { it[defaultEmotionCategoryKey] = id }
+    }
+
+    suspend fun setEmotionAutoAnalyze(enabled: Boolean) {
+        context.studioDataStore.edit { it[emotionAutoAnalyzeKey] = enabled }
+    }
+
+    suspend fun setEmotionBeatSync(enabled: Boolean) {
+        context.studioDataStore.edit { it[emotionBeatSyncKey] = enabled }
+    }
+
+    suspend fun setEmotionAnimationIntensity(value: Float) {
+        context.studioDataStore.edit { it[emotionAnimationIntensityKey] = value.coerceIn(0.4f, 1.4f) }
+    }
+
+    suspend fun setEmotionApplyGrade(enabled: Boolean) {
+        context.studioDataStore.edit { it[emotionApplyGradeKey] = enabled }
     }
 }

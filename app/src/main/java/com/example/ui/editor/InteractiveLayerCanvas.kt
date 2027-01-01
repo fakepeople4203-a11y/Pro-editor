@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.os.Build
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
@@ -11,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Add
@@ -67,23 +70,31 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.engine.FontFileValidator
 import com.example.engine.KeyframeEngine
+import com.example.engine.LayerCompositor
 import com.example.engine.PhotoProcessingEngine
 import com.example.model.LayerType
 import com.example.model.ShapeKind
 import com.example.model.StudioLayer
 import com.example.model.StudioTextAlign
+import com.example.model.TextDirectionMode
 import com.example.model.TextScriptFont
 import com.example.model.VideoEffectType
 import com.example.ui.components.GradientActionButton
@@ -92,18 +103,23 @@ import com.example.ui.theme.ArabicCairoFontFamily
 import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.CharcoalOutline
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.ErrorRose
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.theme.SecondaryBackground
 import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.UrduNastaliqFontFamily
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.EditorStudioUiState
 import com.example.viewmodel.EditorViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -118,7 +134,8 @@ fun InteractiveLayerCanvas(
     onImportVideo: () -> Unit,
     modifier: Modifier = Modifier,
     v2Player: ExoPlayer? = null,
-    previewMaxDecodePx: Int = 720
+    previewMaxDecodePx: Int = 720,
+    onEditTextLayer: ((StudioLayer) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -174,16 +191,16 @@ fun InteractiveLayerCanvas(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(CharcoalBase)
-            .padding(8.dp),
+            .background(SecondaryBackground)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         if (activeV1 != null || activeV2 != null || selectedClip != null || state.layers.isNotEmpty()) {
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, CharcoalOutline, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, CharcoalOutline, RoundedCornerShape(10.dp))
                     .background(ObsidianBlack)
                     .testTag("interactive_editor_canvas")
             ) {
@@ -204,16 +221,16 @@ fun InteractiveLayerCanvas(
 
                 // Studio matte backdrop shown behind gaps or semi-transparent V1/V2 clips
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(Color(0xFF101114))
+                    drawRect(SecondaryBackground)
                     val step = 28.dp.toPx()
                     var x = 0f
                     while (x < size.width) {
-                        drawLine(Color(0xFF1C1F27), Offset(x, 0f), Offset(x, size.height), 1f)
+                        drawLine(ObsidianBlack, Offset(x, 0f), Offset(x, size.height), 1f)
                         x += step
                     }
                     var y = 0f
                     while (y < size.height) {
-                        drawLine(Color(0xFF1C1F27), Offset(0f, y), Offset(size.width, y), 1f)
+                        drawLine(ObsidianBlack, Offset(0f, y), Offset(size.width, y), 1f)
                         y += step
                     }
                 }
@@ -372,7 +389,7 @@ fun InteractiveLayerCanvas(
                                 val eval = KeyframeEngine.evaluateLayerAt(layer, state.playheadMs)
                                 val isSelected = layer.id == state.selectedLayerId
                                 val canEdit = !layer.locked && !state.tracksMeta.overlayLocked
-                                val centerX = canvasWidthPx * eval.posX
+                                val centerX = canvasWidthPx * (eval.posX + eval.extraTranslateXFraction)
                                 val centerY = canvasHeightPx * (eval.posY + eval.extraTranslateYFraction)
 
                                 Box(
@@ -401,12 +418,22 @@ fun InteractiveLayerCanvas(
                                                 if (isSelected) {
                                                     Modifier.border(
                                                         1.5.dp,
-                                                        if (layer.locked) Color(0xFFF59E0B) else SkyCyan,
+                                                        if (layer.locked) WarningAmber else SkyCyan,
                                                         RoundedCornerShape(8.dp)
                                                     )
                                                 } else Modifier
                                             )
-                                            .clickable { editorViewModel.selectLayer(layer.id) }
+                                            .pointerInput(layer.id, onEditTextLayer, canEdit) {
+                                                detectTapGestures(
+                                                    onTap = { editorViewModel.selectLayer(layer.id) },
+                                                    onDoubleTap = {
+                                                        editorViewModel.selectLayer(layer.id)
+                                                        if (canEdit && layer.type == LayerType.TEXT) {
+                                                            onEditTextLayer?.invoke(layer)
+                                                        }
+                                                    }
+                                                )
+                                            }
                                             .pointerInput(layer.id, canEdit, state.snapGuidesEnabled) {
                                                 if (canEdit) {
                                                     detectDragGestures(
@@ -444,6 +471,7 @@ fun InteractiveLayerCanvas(
                                         LayerVisualContent(
                                             layer = layer,
                                             visibleChars = eval.typewriterVisibleChars,
+                                            glowPulseFactor = eval.glowPulseFactor,
                                             bitmap = layerBitmaps[layer.id]
                                         )
 
@@ -474,7 +502,7 @@ fun InteractiveLayerCanvas(
                                                     modifier = Modifier
                                                         .size(22.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (layer.locked) Color(0xFFF59E0B) else ElectricViolet)
+                                                        .background(if (layer.locked) WarningAmber else ElectricViolet)
                                                         .border(1.5.dp, TextPrimary, CircleShape),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -558,7 +586,7 @@ fun InteractiveLayerCanvas(
                                 val prev = pts[i - 1]
                                 val cur = pts[i]
                                 drawLine(
-                                    color = if (cur.isLost) Color(0xFFF43F5E) else SkyCyan.copy(0.8f),
+                                    color = if (cur.isLost) ErrorRose else SkyCyan.copy(0.8f),
                                     start = Offset(prev.x * size.width, prev.y * size.height),
                                     end = Offset(cur.x * size.width, cur.y * size.height),
                                     strokeWidth = 2.dp.toPx()
@@ -567,7 +595,7 @@ fun InteractiveLayerCanvas(
                             val localMs = (state.playheadMs - selectedClip.startOffsetMs).coerceAtLeast(0L)
                             val activePt = pts.minByOrNull { kotlin.math.abs(it.timeMs - localMs) } ?: pts.first()
                             val center = Offset(activePt.x * size.width, activePt.y * size.height)
-                            val ringColor = if (activePt.isLost) Color(0xFFF43F5E) else Color(0xFF10B981)
+                            val ringColor = if (activePt.isLost) ErrorRose else SuccessEmerald
                             drawCircle(ringColor, radius = 14.dp.toPx(), center = center, style = Stroke(2.dp.toPx()))
                             drawLine(ringColor, Offset(center.x - 18.dp.toPx(), center.y), Offset(center.x + 18.dp.toPx(), center.y), 1.5.dp.toPx())
                             drawLine(ringColor, Offset(center.x, center.y - 18.dp.toPx()), Offset(center.x, center.y + 18.dp.toPx()), 1.5.dp.toPx())
@@ -584,7 +612,7 @@ fun InteractiveLayerCanvas(
                         modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
                     ) {
                         Text(
-                            "Yaseen Edits",
+                            "Yaseen EditX",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -606,7 +634,7 @@ fun InteractiveLayerCanvas(
                         )
                     }
                     if (selectedClip?.chromaKeyEnabled == true) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF065F46).copy(0.85f)) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = SuccessEmerald.copy(0.22f)) {
                             Text(
                                 "KEY ${(selectedClip.chromaKeySimilarity * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
@@ -675,79 +703,289 @@ fun InteractiveLayerCanvas(
 }
 
 @Composable
-private fun LayerVisualContent(
+fun StudioTextVisual(
     layer: StudioLayer,
-    visibleChars: Int?,
-    bitmap: Bitmap?
+    visibleChars: Int? = null,
+    glowPulseFactor: Float = 1f,
+    modifier: Modifier = Modifier
 ) {
-    when (layer.type) {
-        LayerType.TEXT -> {
-            val fontFamily = when (layer.font) {
-                TextScriptFont.DISPLAY -> SpaceGroteskFontFamily
-                TextScriptFont.CLEAN -> PlusJakartaSansFontFamily
-                TextScriptFont.MONO -> JetBrainsMonoFontFamily
-                TextScriptFont.URDU -> UrduNastaliqFontFamily
-                TextScriptFont.ARABIC -> ArabicCairoFontFamily
-                TextScriptFont.CUSTOM -> SpaceGroteskFontFamily
+    val context = LocalContext.current
+    val rawText = layer.text.ifBlank { layer.name }
+    val display = if (visibleChars != null) rawText.take(visibleChars) else rawText
+    val resolvedRtl = FontFileValidator.resolveIsRtl(rawText, layer.textDirection, layer.isRtl)
+    val hasArabicScript = FontFileValidator.containsArabicOrUrdu(rawText)
+
+    val fontFamily = remember(layer.font, layer.customFontPath, layer.fontWeightBold, rawText) {
+        when {
+            layer.font == TextScriptFont.CUSTOM && !layer.customFontPath.isNullOrBlank() -> {
+                val tf = LayerCompositor.resolveTypeface(
+                    context = context,
+                    font = layer.font,
+                    customPath = layer.customFontPath,
+                    bold = layer.fontWeightBold,
+                    textHint = rawText
+                )
+                FontFamily(tf)
             }
-            val display = (layer.text.ifBlank { layer.name }).let {
-                if (visibleChars != null) it.take(visibleChars) else it
+            hasArabicScript || layer.font == TextScriptFont.URDU || layer.font == TextScriptFont.ARABIC -> {
+                val tf = LayerCompositor.resolveTypeface(
+                    context = context,
+                    font = layer.font,
+                    customPath = null,
+                    bold = layer.fontWeightBold,
+                    textHint = rawText
+                )
+                FontFamily(tf)
             }
-            val textAlign = when (layer.textAlign) {
-                StudioTextAlign.START -> TextAlign.Start
-                StudioTextAlign.CENTER -> TextAlign.Center
-                StudioTextAlign.END -> TextAlign.End
-            }
-            Box(
-                modifier = Modifier
-                    .then(
-                        if (layer.backgroundPill) {
-                            Modifier
-                                .background(ObsidianBlack.copy(layer.backgroundOpacity.coerceIn(0f, 1f)), RoundedCornerShape(layer.cornerRadiusDp.dp))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        } else Modifier
-                    )
-                    .then(
-                        if (layer.outlineEnabled && layer.strokeWidthDp > 0f) {
-                            Modifier.border(layer.strokeWidthDp.dp, Color(layer.strokeColorHex), RoundedCornerShape(6.dp)).padding(2.dp)
-                        } else Modifier
-                    )
-            ) {
-                val textShadow = when {
-                    layer.glowEnabled -> Shadow(color = Color(layer.colorHex), offset = Offset.Zero, blurRadius = 18f)
-                    layer.shadowEnabled -> Shadow(color = Color.Black.copy(0.8f), offset = Offset(0f, 3f), blurRadius = 8f)
-                    else -> null
+            layer.font == TextScriptFont.DISPLAY -> SpaceGroteskFontFamily
+            layer.font == TextScriptFont.CLEAN -> PlusJakartaSansFontFamily
+            layer.font == TextScriptFont.MONO -> JetBrainsMonoFontFamily
+            else -> SpaceGroteskFontFamily
+        }
+    }
+
+    val textAlign = when (layer.textAlign) {
+        StudioTextAlign.START -> if (resolvedRtl) TextAlign.Right else TextAlign.Left
+        StudioTextAlign.CENTER -> TextAlign.Center
+        StudioTextAlign.END -> if (resolvedRtl) TextAlign.Left else TextAlign.Right
+    }
+    val textDirection = when (layer.textDirection) {
+        TextDirectionMode.RTL -> TextDirection.Rtl
+        TextDirectionMode.LTR -> TextDirection.Ltr
+        TextDirectionMode.AUTO -> if (hasArabicScript || layer.isRtl) TextDirection.Rtl else TextDirection.Content
+    }
+    val safeSpacing = FontFileValidator.safeLetterSpacing(rawText, layer.letterSpacingEm, resolvedRtl)
+    val effectiveLineMult = if (hasArabicScript && layer.font == TextScriptFont.URDU) {
+        maxOf(layer.lineHeightMultiplier, 1.45f)
+    } else {
+        layer.lineHeightMultiplier
+    }
+    val effectiveSizeSp = layer.fontSizeSp.coerceIn(10f, 64f)
+
+    val textShadow = when {
+        layer.glowEnabled -> Shadow(
+            color = Color(layer.colorHex),
+            offset = Offset.Zero,
+            blurRadius = (layer.shadowBlurRadius.coerceIn(4f, 40f) * 1.5f * glowPulseFactor)
+        )
+        layer.shadowEnabled && layer.shadowOpacity > 0.01f -> Shadow(
+            color = Color.Black.copy(alpha = layer.shadowOpacity.coerceIn(0f, 1f)),
+            offset = Offset(0f, layer.shadowOffsetY * 0.65f),
+            blurRadius = layer.shadowBlurRadius.coerceIn(0f, 36f)
+        )
+        else -> null
+    }
+
+    val fillBrush = layer.gradientEndHex?.let { endHex ->
+        Brush.linearGradient(colors = listOf(Color(layer.colorHex), Color(endHex)))
+    }
+    val density = LocalDensity.current
+    val strokePx = with(density) {
+        (if (layer.strokeWidthDp > 0f) layer.strokeWidthDp else 2.2f).coerceIn(0.8f, 12f).dp.toPx()
+    }
+
+    val hasRichEmoji = remember(display, layer.emojiStyle) {
+        com.example.engine.CustomEmojiRenderer.containsRichEmoji(display, layer.emojiStyle)
+    }
+    val richContent = remember(display, layer.emojiStyle, effectiveSizeSp) {
+        if (!hasRichEmoji) null else {
+            val segments = com.example.engine.CustomEmojiRenderer.parseRichSegments(display, layer.emojiStyle)
+            val inlineMap = mutableMapOf<String, androidx.compose.foundation.text.InlineTextContent>()
+            val annotated = androidx.compose.ui.text.buildAnnotatedString {
+                segments.forEachIndexed { idx, seg ->
+                    when (seg) {
+                        is com.example.engine.CustomEmojiRenderer.RichEmojiSegment.PlainText -> append(seg.text)
+                        is com.example.engine.CustomEmojiRenderer.RichEmojiSegment.IosToken -> {
+                            val key = "ios_${idx}_${seg.id}"
+                            appendInlineContent(key, "[${seg.id}]")
+                            val entry = com.example.data.IosStyleEmojiCatalog.byId(seg.id)
+                            inlineMap[key] = androidx.compose.foundation.text.InlineTextContent(
+                                placeholder = androidx.compose.ui.text.Placeholder(
+                                    width = (effectiveSizeSp * 1.15f).sp,
+                                    height = (effectiveSizeSp * 1.15f).sp,
+                                    placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.Center
+                                )
+                            ) {
+                                val bmp = remember(seg.id) {
+                                    com.example.engine.IosStyleEmojiRenderer.renderById(seg.id, 128)
+                                }
+                                if (bmp != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = entry?.name ?: seg.id,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(entry?.unicodeGlyph ?: "✦", fontSize = (effectiveSizeSp * 0.9f).sp)
+                                }
+                            }
+                        }
+                        is com.example.engine.CustomEmojiRenderer.RichEmojiSegment.CustomToken -> {
+                            val key = "ce_${idx}_${seg.id}"
+                            appendInlineContent(key, "[${seg.id}]")
+                            val asset = com.example.data.CustomEmojiStore.getActiveOrNull()?.findEmojiById(seg.id)
+                            inlineMap[key] = androidx.compose.foundation.text.InlineTextContent(
+                                placeholder = androidx.compose.ui.text.Placeholder(
+                                    width = (effectiveSizeSp * 1.15f).sp,
+                                    height = (effectiveSizeSp * 1.15f).sp,
+                                    placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.Center
+                                )
+                            ) {
+                                if (asset != null) {
+                                    com.example.ui.screens.EmojiAssetVisual(
+                                        asset = asset,
+                                        animTimeMs = 0L,
+                                        sizeDp = (effectiveSizeSp * 1.05f).toInt().coerceIn(18, 72)
+                                    )
+                                } else {
+                                    Text("✦", fontSize = (effectiveSizeSp * 0.9f).sp)
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            annotated to inlineMap
+        }
+    }
+
+    val bgBaseColor = Color(layer.backgroundColorHex)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.then(
+            if (layer.backgroundPill) {
+                Modifier
+                    .background(
+                        bgBaseColor.copy(alpha = layer.backgroundOpacity.coerceIn(0f, 1f)),
+                        RoundedCornerShape(layer.cornerRadiusDp.dp)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            } else Modifier
+        )
+    ) {
+        if (layer.outlineEnabled) {
+            val outlineStyle = TextStyle(
+                color = Color(layer.strokeColorHex),
+                textDirection = textDirection,
+                drawStyle = Stroke(
+                    width = strokePx * 1.4f,
+                    join = StrokeJoin.Round,
+                    cap = StrokeCap.Round
+                )
+            )
+            if (richContent != null) {
+                Text(
+                    text = richContent.first,
+                    inlineContent = richContent.second,
+                    fontFamily = fontFamily,
+                    fontSize = effectiveSizeSp.sp,
+                    letterSpacing = safeSpacing.em,
+                    lineHeight = (effectiveSizeSp * effectiveLineMult).coerceIn(14f, 96f).sp,
+                    fontWeight = if (layer.fontWeightBold && !hasArabicScript) FontWeight.Bold else if (layer.fontWeightBold) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = textAlign,
+                    style = outlineStyle
+                )
+            } else {
                 Text(
                     text = display,
                     fontFamily = fontFamily,
-                    color = Color(layer.colorHex),
-                    fontSize = layer.fontSizeSp.coerceIn(12f, 54f).sp,
-                    letterSpacing = (layer.letterSpacingEm * 4f).sp,
-                    lineHeight = (layer.fontSizeSp * layer.lineHeightMultiplier).coerceIn(14f, 80f).sp,
-                    fontWeight = if (layer.fontWeightBold) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = effectiveSizeSp.sp,
+                    letterSpacing = safeSpacing.em,
+                    lineHeight = (effectiveSizeSp * effectiveLineMult).coerceIn(14f, 96f).sp,
+                    fontWeight = if (layer.fontWeightBold && !hasArabicScript) FontWeight.Bold else if (layer.fontWeightBold) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = textAlign,
-                    style = TextStyle(shadow = textShadow)
+                    style = outlineStyle
                 )
             }
         }
+        val fillStyle = if (fillBrush != null) {
+            TextStyle(
+                brush = fillBrush,
+                textDirection = textDirection,
+                shadow = textShadow
+            )
+        } else {
+            TextStyle(
+                color = Color(layer.colorHex),
+                textDirection = textDirection,
+                shadow = textShadow
+            )
+        }
+        if (richContent != null) {
+            Text(
+                text = richContent.first,
+                inlineContent = richContent.second,
+                fontFamily = fontFamily,
+                fontSize = effectiveSizeSp.sp,
+                letterSpacing = safeSpacing.em,
+                lineHeight = (effectiveSizeSp * effectiveLineMult).coerceIn(14f, 96f).sp,
+                fontWeight = if (layer.fontWeightBold && !hasArabicScript) FontWeight.Bold else if (layer.fontWeightBold) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = textAlign,
+                style = fillStyle
+            )
+        } else {
+            Text(
+                text = display,
+                fontFamily = fontFamily,
+                fontSize = effectiveSizeSp.sp,
+                letterSpacing = safeSpacing.em,
+                lineHeight = (effectiveSizeSp * effectiveLineMult).coerceIn(14f, 96f).sp,
+                fontWeight = if (layer.fontWeightBold && !hasArabicScript) FontWeight.Bold else if (layer.fontWeightBold) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = textAlign,
+                style = fillStyle
+            )
+        }
+    }
+}
+
+@Composable
+private fun LayerVisualContent(
+    layer: StudioLayer,
+    visibleChars: Int?,
+    glowPulseFactor: Float,
+    bitmap: Bitmap?
+) {
+    when (layer.type) {
+        LayerType.TEXT -> StudioTextVisual(
+            layer = layer,
+            visibleChars = visibleChars,
+            glowPulseFactor = glowPulseFactor
+        )
         LayerType.STICKER -> {
-            val label = layer.stickerText.ifBlank { layer.name }
-            val isEmoji = label.length <= 4 && label.any { it.code > 255 }
-            if (isEmoji) {
-                Text(text = label, fontSize = layer.fontSizeSp.coerceIn(22f, 72f).sp)
+            val localFile = layer.imageUri?.path?.let { java.io.File(it) }?.takeIf { it.exists() }
+            val resolvedBmp = bitmap ?: remember(localFile?.absolutePath, localFile?.lastModified(), layer.name) {
+                if (localFile != null) {
+                    val fmt = com.example.data.EmojiAssetFormat.fromExtension(localFile.extension)
+                        ?: com.example.data.EmojiAssetFormat.PNG
+                    com.example.engine.CustomEmojiRenderer.decodeFileBitmap(localFile, fmt, 0L, 256, label = layer.name)
+                } else null
+            }
+            if (resolvedBmp != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = resolvedBmp.asImageBitmap(),
+                    contentDescription = layer.name,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.size(layer.fontSizeSp.coerceIn(36f, 110f).dp)
+                )
             } else {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ElectricViolet.copy(0.9f),
-                    border = if (layer.strokeWidthDp > 0f) BorderStroke(layer.strokeWidthDp.dp, Color(layer.strokeColorHex)) else null
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color(layer.colorHex),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                val label = layer.stickerText.ifBlank { layer.name }
+                val isEmoji = label.length <= 4 && label.any { it.code > 255 }
+                if (isEmoji) {
+                    Text(text = label, fontSize = layer.fontSizeSp.coerceIn(22f, 72f).sp)
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ElectricViolet.copy(0.9f),
+                        border = if (layer.strokeWidthDp > 0f) BorderStroke(layer.strokeWidthDp.dp, Color(layer.strokeColorHex)) else null
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(layer.colorHex),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }
@@ -817,7 +1055,7 @@ private fun LayerVisualContent(
                         )
                 )
             } else {
-                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF10B981).copy(0.85f)) {
+                Surface(shape = RoundedCornerShape(8.dp), color = SuccessEmerald.copy(0.25f)) {
                     Text(layer.name, style = MaterialTheme.typography.labelSmall, color = ObsidianBlack, modifier = Modifier.padding(8.dp))
                 }
             }

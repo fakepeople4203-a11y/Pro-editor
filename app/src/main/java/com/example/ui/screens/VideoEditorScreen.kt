@@ -103,6 +103,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.data.ImportedFontRecord
 import com.example.data.LocalProjectStore
 import com.example.data.StudioPresetStore
 import com.example.engine.AudioEnvelopeEngine
@@ -113,13 +114,18 @@ import com.example.model.AudioTrackLayer
 import com.example.model.BuiltInStudioCatalog
 import com.example.model.ColorGradeState
 import com.example.model.MaskShape
+import com.example.model.StudioLayer
 import com.example.model.TextAnimationStyle
 import com.example.model.TextScriptFont
 import com.example.model.TransitionStyle
 import com.example.ui.components.EditorSliderRow
-import com.example.ui.components.StudioTopBar
 import com.example.ui.editor.CanvasAndRatioPanel
+import com.example.ui.editor.ClipSpeedSheetContent
+import com.example.ui.editor.ClipTrimSheetContent
+import com.example.ui.editor.ClipVolumeSheetContent
+import com.example.ui.editor.ContextualClipEditingToolbar
 import com.example.ui.editor.EffectsStackPanel
+import com.example.ui.editor.FilterStudioPanel
 import com.example.ui.editor.InteractiveLayerCanvas
 import com.example.ui.editor.KeyframeToolPanel
 import com.example.ui.editor.LayerManagerPanel
@@ -128,8 +134,13 @@ import com.example.ui.editor.MultiTrackTimeline
 import com.example.ui.editor.NumericTransformDialog
 import com.example.ui.editor.NumericTransformValues
 import com.example.ui.editor.PresetsManagerPanel
+import com.example.ui.editor.PrimaryBottomEditingToolbar
 import com.example.ui.editor.SpeedAndTrackingPanel
 import com.example.ui.editor.StickerAndShapeToolPanel
+import com.example.ui.editor.StudioMobileTopBar
+import com.example.ui.editor.StudioPlaybackControlBar
+import com.example.ui.editor.StudioToolSheetContainer
+import com.example.ui.editor.TextEditorWorkspace
 import com.example.ui.editor.TimelineWaveformBars
 import com.example.ui.editor.TypographyToolPanel
 import com.example.ui.theme.CharcoalElevated
@@ -137,22 +148,19 @@ import com.example.ui.theme.CharcoalOutline
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.ErrorRose
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.SecondaryBackground
 import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.StudioCoralPink
 import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.HorizontalDivider
-import com.example.ui.components.UnsavedChangesPill
-import com.example.ui.theme.CharcoalBase
 import com.example.ui.theme.CharcoalOutlineSubtle
 import com.example.ui.theme.TrackOverlay
 import com.example.viewmodel.EditorStudioUiState
 import com.example.viewmodel.EditorViewModel
+import com.example.viewmodel.TimelineTarget
 import com.example.viewmodel.formatDuration
-import com.example.viewmodel.formatTimecode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -173,20 +181,39 @@ fun VideoEditorScreen(
     onOpenExport: () -> Unit,
     previewMaxDecodePx: Int = 720,
     defaultAudioVolume: Float = 1f,
-    defaultAudioFadeMs: Long = 400L
+    defaultAudioFadeMs: Long = 400L,
+    importedFonts: List<ImportedFontRecord> = emptyList(),
+    favoriteFontIds: Set<String> = emptySet(),
+    onToggleFavoriteFont: (String) -> Unit = {},
+    onImportFontUri: ((android.net.Uri, (String?) -> Unit) -> Unit)? = null,
+    onOpenXmlImportScreen: (() -> Unit)? = null,
+    onOpenTemplates: (() -> Unit)? = null,
+    onOpenAiLab: (() -> Unit)? = null,
+    emojiStore: com.example.data.CustomEmojiStore? = com.example.data.CustomEmojiStore.getActiveOrNull(),
+    onOpenEmojiStudio: (() -> Unit)? = null,
+    defaultEmojiStyle: String = "ANDROID",
+    onChangeEmojiStyle: (String) -> Unit = {},
+    onOpenTimeMachine: (() -> Unit)? = null,
+    onOpenMultiVersion: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var activeTool by remember { mutableStateOf("EDIT") }
-    var timelineExpanded by remember { mutableStateOf(true) }
-    var toolPanelExpanded by remember { mutableStateOf(true) }
-    // Workspace portrait preset: 0 = Balanced, 1 = Max Preview, 2 = Tall Tools
-    var workspacePreset by remember { mutableStateOf(0) }
+    var activeTool by remember { mutableStateOf<String?>(null) }
+    var clipContextDismissed by remember { mutableStateOf(false) }
+    var fullscreenPreview by remember { mutableStateOf(false) }
     var showAddTextDialog by remember { mutableStateOf(false) }
+    var editingTextLayer by remember { mutableStateOf<StudioLayer?>(null) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showXmlDialog by remember { mutableStateOf(false) }
     var showClipNumericDialog by remember { mutableStateOf(false) }
     var customImportedFontPath by remember { mutableStateOf<String?>(null) }
+
+    // Automatically reveal the contextual clip editing toolbar whenever a video clip is selected
+    LaunchedEffect(state.selectedClipId, state.activeTimelineTarget) {
+        if (state.selectedClipId != null && state.activeTimelineTarget == TimelineTarget.VIDEO) {
+            clipContextDismissed = false
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val appContext = remember(context) { context.applicationContext }
@@ -488,8 +515,8 @@ fun VideoEditorScreen(
         }
     }
 
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) editorViewModel.importVideoUri(context, uri)
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) editorViewModel.importVideoUris(context, uris)
     }
 
     val imageOverlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -516,17 +543,28 @@ fun VideoEditorScreen(
         }
     }
 
-    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val path = LayerCompositor.copyCustomFontToAppStorage(context, uri)
-            if (path != null) {
-                customImportedFontPath = path
-                val target = state.selectedLayer
-                if (target != null && target.type.name == "TEXT") {
-                    editorViewModel.updateLayer(target.id, recordUndo = true) {
-                        it.copy(font = TextScriptFont.CUSTOM, customFontPath = path)
+            val applyFontPath: (String?) -> Unit = { resolvedPath ->
+                if (resolvedPath != null) {
+                    customImportedFontPath = resolvedPath
+                    val target = editingTextLayer ?: state.selectedLayer
+                    if (target != null && target.type.name == "TEXT") {
+                        if (editingTextLayer != null) {
+                            editingTextLayer = target.copy(font = TextScriptFont.CUSTOM, customFontPath = resolvedPath)
+                        } else {
+                            editorViewModel.updateLayer(target.id, recordUndo = true) {
+                                it.copy(font = TextScriptFont.CUSTOM, customFontPath = resolvedPath)
+                            }
+                        }
                     }
                 }
+            }
+            val importer = onImportFontUri
+            if (importer != null) {
+                importer(uri, applyFontPath)
+            } else {
+                applyFontPath(LayerCompositor.copyCustomFontToAppStorage(context, uri))
             }
         }
     }
@@ -534,15 +572,23 @@ fun VideoEditorScreen(
     val xmlExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/xml")) { uri ->
         if (uri != null) {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) {
+                val res = withContext(Dispatchers.IO) {
                     runCatching {
                         val xml = editorViewModel.exportProjectXml()
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(xml.toByteArray(Charsets.UTF_8))
                         } ?: error("Cannot open destination XML file")
-                    }.isSuccess
+                    }
                 }
-                if (ok) showXmlDialog = false
+                res.fold(
+                    onSuccess = {
+                        editorViewModel.postStatusMessage("Exported Pro Editor XML project.")
+                        showXmlDialog = false
+                    },
+                    onFailure = { err ->
+                        editorViewModel.postStatusMessage("XML export failed: ${err.localizedMessage ?: "unknown error"}")
+                    }
+                )
             }
         }
     }
@@ -550,15 +596,21 @@ fun VideoEditorScreen(
     val xmlImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = withContext(Dispatchers.IO) {
+                val readRes = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    }.getOrNull()
+                            ?: error("Could not read selected XML file.")
+                    }
                 }
-                if (text != null) {
-                    editorViewModel.importProjectXml(context, text)
-                    showXmlDialog = false
-                }
+                readRes.fold(
+                    onSuccess = { text ->
+                        editorViewModel.importProjectXml(context, text)
+                        showXmlDialog = false
+                    },
+                    onFailure = { err ->
+                        editorViewModel.postStatusMessage("XML read error: ${err.localizedMessage ?: "unreadable file"}")
+                    }
+                )
             }
         }
     }
@@ -570,72 +622,78 @@ fun VideoEditorScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(ObsidianBlack)) {
-        // Top Toolbar with Unsaved Changes indicator & accessible action targets
-        StudioTopBar(
+    val showContextualClipBar = selectedClip != null &&
+        state.activeTimelineTarget == TimelineTarget.VIDEO &&
+        !clipContextDismissed &&
+        !fullscreenPreview
+
+    val sheetTitle = when (activeTool) {
+        "CLIP_TRIM" -> "Trim Clip"
+        "CLIP_SPEED" -> "Clip Speed"
+        "CLIP_VOLUME" -> "Clip Volume"
+        "CLIP_TRANSFORM" -> "Clip Transform"
+        "RATIO" -> "Canvas Ratio"
+        "AUDIO" -> "Audio & Voice Over"
+        "STICKERS" -> "Stickers & Overlays"
+        "TEXT" -> "Text & Fonts"
+        "FX_STACK" -> "Video Effects"
+        "GRADE" -> "Filters & Color"
+        "FX" -> "PIP, Transitions & Key"
+        "LAYERS" -> "Layer Stack"
+        "KF" -> "Keyframes"
+        "MASKS" -> "Masks"
+        "SPEED" -> "Speed Ramp & Tracking"
+        "PRESETS" -> "Saved Presets"
+        else -> ""
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(SecondaryBackground)) {
+        // 1. Minimal Mobile Studio Top Bar with Muted Terracotta Export CTA
+        StudioMobileTopBar(
             title = state.projectTitle,
             subtitle = "${state.customCanvas.label(state.aspectRatio)} • ${formatDuration(state.totalDurationMs)} • ${state.layers.size} layers",
+            hasUnsavedChanges = state.hasUnsavedChanges,
             onBack = onBack,
-            titleBadge = { UnsavedChangesPill(hasUnsavedChanges = state.hasUnsavedChanges) },
-            actions = {
-                IconButton(onClick = { editorViewModel.undo(context) }, enabled = state.canUndo) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (state.canUndo) TextPrimary else TextSecondary.copy(0.3f))
-                }
-                IconButton(onClick = { editorViewModel.redo(context) }, enabled = state.canRedo) {
-                    Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (state.canRedo) TextPrimary else TextSecondary.copy(0.3f))
-                }
-                IconButton(onClick = { showXmlDialog = true }, modifier = Modifier.testTag("video_xml_button")) {
-                    Icon(Icons.Default.Code, "Import or export XML", tint = TextSecondary)
-                }
-                IconButton(onClick = onSaveProject, modifier = Modifier.testTag("video_save_button")) {
-                    Icon(
-                        Icons.Default.Save,
-                        "Save project",
-                        tint = if (state.hasUnsavedChanges) Color(0xFFF59E0B) else SkyCyan
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Brush.horizontalGradient(listOf(SkyCyan, ElectricViolet)))
-                        .testTag("video_export_button")
-                        .clickable {
-                            // Free active hardware video/audio decoders before launching Media3 Transformer (4GB RAM safety)
-                            editorViewModel.setPlaying(false)
-                            exoPlayer.pause()
-                            v2Player.pause()
-                            audioPreviewPlayer.pause()
-                            editorViewModel.updateExportSettings(state.exportSettings.copy(format = "MP4"))
-                            onOpenExport()
-                        }
-                ) {
-                    Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.FileDownload, null, tint = TextPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Export", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                    }
-                }
+            onOpenXml = { showXmlDialog = true },
+            onSave = onSaveProject,
+            onExport = {
+                // Free active hardware video/audio decoders before launching Media3 Transformer (4GB RAM safety)
+                editorViewModel.setPlaying(false)
+                exoPlayer.pause()
+                v2Player.pause()
+                audioPreviewPlayer.pause()
+                editorViewModel.updateExportSettings(state.exportSettings.copy(format = "MP4"))
+                onOpenExport()
             }
         )
 
         // Real Media Import Progress Feedback Bar
         AnimatedVisibility(visible = state.isImportingMedia) {
-            Column(modifier = Modifier.fillMaxWidth().background(CharcoalBase).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text("Reading clip metadata...", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                    color = SkyCyan,
-                    trackColor = CharcoalOutline
+            Column(modifier = Modifier.fillMaxWidth().background(ObsidianBlack).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    state.importProgressLabel.ifBlank { "Reading clip metadata..." },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioCoralPink
                 )
+                Spacer(Modifier.height(4.dp))
+                if (state.importProgressTotal > 1) {
+                    LinearProgressIndicator(
+                        progress = { (state.importProgressCurrent.toFloat() / state.importProgressTotal.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = StudioCoralPink,
+                        trackColor = CharcoalOutline
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = StudioCoralPink,
+                        trackColor = CharcoalOutline
+                    )
+                }
             }
         }
 
-        // Interactive Multi-Layer Dual-Track Preview Canvas (V1 + V2 + Layers)
+        // 2. Large Upper Video Preview Section (V1 + V2 + Text + Sticker + Image layers)
         InteractiveLayerCanvas(
             state = state,
             editorViewModel = editorViewModel,
@@ -643,229 +701,118 @@ fun VideoEditorScreen(
             v2Player = v2Player,
             previewMaxDecodePx = previewMaxDecodePx,
             onImportVideo = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+            onEditTextLayer = { layer ->
+                editingTextLayer = layer
+                showAddTextDialog = true
+            },
             modifier = Modifier.weight(1f)
         )
 
-        HorizontalDivider(thickness = 1.dp, color = CharcoalOutlineSubtle)
+        HorizontalDivider(thickness = 0.8.dp, color = CharcoalOutline)
 
-        // Professional Playback Transport & Workspace Layout Controls Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CharcoalBase)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { editorViewModel.stepPlayheadByFrames(-1) },
-                    enabled = selectedClip != null || state.layers.isNotEmpty()
-                ) {
-                    Icon(Icons.Default.ChevronLeft, "Step back 1 frame", tint = TextSecondary, modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = { editorViewModel.setPlaying(!state.playing) },
-                    enabled = selectedClip != null || state.layers.isNotEmpty(),
-                    modifier = Modifier.testTag("video_play_pause_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (state.playing) ElectricViolet else SkyCyan),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (state.playing) "Pause" else "Play",
-                            tint = if (state.playing) TextPrimary else ObsidianBlack,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = { editorViewModel.stepPlayheadByFrames(1) },
-                    enabled = selectedClip != null || state.layers.isNotEmpty()
-                ) {
-                    Icon(Icons.Default.ChevronRight, "Step forward 1 frame", tint = TextSecondary, modifier = Modifier.size(20.dp))
-                }
-                Text(
-                    text = "${formatTimecode(state.playheadMs, state.exportSettings.fps)} / ${formatDuration(state.totalDurationMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SkyCyan,
-                    maxLines = 1,
-                    modifier = Modifier.padding(end = 4.dp)
-                )
+        // 3. Playback Controls Bar Directly Beneath Preview
+        StudioPlaybackControlBar(
+            playheadMs = state.playheadMs,
+            totalDurationMs = state.totalDurationMs,
+            fps = state.exportSettings.fps,
+            playing = state.playing,
+            canPlay = selectedClip != null || state.layers.isNotEmpty(),
+            canUndo = state.canUndo,
+            canRedo = state.canRedo,
+            fullscreenPreview = fullscreenPreview,
+            onStepBack = { editorViewModel.stepPlayheadByFrames(-1) },
+            onTogglePlay = { editorViewModel.setPlaying(!state.playing) },
+            onStepForward = { editorViewModel.stepPlayheadByFrames(1) },
+            onUndo = { editorViewModel.undo(context) },
+            onRedo = { editorViewModel.redo(context) },
+            onToggleFullscreen = {
+                fullscreenPreview = !fullscreenPreview
+                if (fullscreenPreview) activeTool = null
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                    modifier = Modifier.testTag("video_add_clip_button")
-                ) {
-                    Icon(Icons.Default.Add, "Add clip", tint = SkyCyan)
-                }
-                IconButton(
-                    onClick = {
-                        workspacePreset = (workspacePreset + 1) % 3
-                        when (workspacePreset) {
-                            0 -> { timelineExpanded = true; toolPanelExpanded = true }
-                            1 -> { timelineExpanded = false; toolPanelExpanded = false }
-                            2 -> { timelineExpanded = true; toolPanelExpanded = true }
-                        }
-                    },
-                    modifier = Modifier.testTag("video_workspace_preset_button")
-                ) {
-                    Icon(
-                        Icons.Default.ViewAgenda,
-                        contentDescription = "Cycle workspace layout",
-                        tint = when (workspacePreset) {
-                            1 -> SkyCyan
-                            2 -> ElectricViolet
-                            else -> TextSecondary
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(onClick = { timelineExpanded = !timelineExpanded }) {
-                    Icon(if (timelineExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess, "Toggle timeline", tint = TextSecondary)
-                }
-                IconButton(onClick = { toolPanelExpanded = !toolPanelExpanded }) {
-                    Icon(Icons.Default.Layers, "Toggle panel", tint = if (toolPanelExpanded) SkyCyan else TextSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        // Collapsible Multi-Track Timeline
-        AnimatedVisibility(visible = timelineExpanded) {
-            MultiTrackTimeline(
-                state = state,
-                editorViewModel = editorViewModel,
-                onAddVideoClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
-            )
-        }
-
-        // Organized Tool Categories Strip
-        val tools = listOf(
-            "EDIT" to Pair("Video", Icons.Default.ContentCut),
-            "LAYERS" to Pair("Layers", Icons.Default.Layers),
-            "KF" to Pair("Keyframes", Icons.Default.Diamond),
-            "MASKS" to Pair("Masks", Icons.Default.Vignette),
-            "SPEED" to Pair("Ramp/Track", Icons.Default.GpsFixed),
-            "GRADE" to Pair("Color", Icons.Default.Tune),
-            "FX_STACK" to Pair("Effects", Icons.Default.AutoFixHigh),
-            "TEXT" to Pair("Text", Icons.Default.TextFields),
-            "AUDIO" to Pair("Audio", Icons.Default.GraphicEq),
-            "STICKERS" to Pair("Overlays", Icons.Default.ShapeLine),
-            "FX" to Pair("Key / PiP", Icons.Default.AutoFixHigh),
-            "PRESETS" to Pair("Presets", Icons.Default.Bookmark),
-            "RATIO" to Pair("Canvas", Icons.Default.Crop)
         )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().background(CharcoalElevated),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(tools) { (key, info) ->
-                FilterChip(
-                    selected = activeTool == key,
-                    onClick = {
-                        activeTool = key
-                        toolPanelExpanded = true
-                    },
-                    leadingIcon = { Icon(info.second, null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(info.first) },
-                    modifier = Modifier.testTag("tool_tab_${key.lowercase()}"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricViolet,
-                        selectedLabelColor = TextPrimary,
-                        selectedLeadingIconColor = TextPrimary
+
+        // 4. Multi-Track Editable Timeline (Middle Section with Video, Text/Sticker & Audio lanes)
+        AnimatedVisibility(visible = !fullscreenPreview) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 0.8.dp, color = CharcoalOutline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SecondaryBackground),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MultiTrackTimeline(
+                        state = state,
+                        editorViewModel = editorViewModel,
+                        onAddVideoClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        modifier = Modifier.weight(1f)
                     )
-                )
+                }
             }
         }
 
-        // Collapsible Active Tool Panel (adjustable height based on workspace preset)
-        val panelHeightDp = if (workspacePreset == 2) 270.dp else 208.dp
-        AnimatedVisibility(visible = toolPanelExpanded) {
-            Box(
+        // 5. Real Reverse Processing Status Strip (visible during Media3 MP4 reversal)
+        AnimatedVisibility(visible = state.isReversingClip) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(panelHeightDp)
                     .background(ObsidianBlack)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                when (activeTool) {
-                    "EDIT" -> {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (selectedClip != null) {
-                                item {
-                                    Text(
-                                        "Trim ${selectedClip.label}: ${formatDuration(selectedClip.trimStartMs)} – ${formatDuration(selectedClip.trimEndMs)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SkyCyan
-                                    )
-                                    val dur = selectedClip.originalDurationMs.toFloat().coerceAtLeast(1000f)
-                                    RangeSlider(
-                                        value = selectedClip.trimStartMs.toFloat()..selectedClip.trimEndMs.toFloat(),
-                                        onValueChange = { r -> editorViewModel.updateSelectedClipTrim(r.start.toLong(), r.endInclusive.toLong()) },
-                                        valueRange = 0f..dur,
-                                        colors = SliderDefaults.colors(thumbColor = SkyCyan, activeTrackColor = ElectricViolet)
-                                    )
-                                }
-                            }
-                            if (state.isReversingClip) {
-                                item {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                            Text(state.reverseStage.ifBlank { "Reversing frames..." }, style = MaterialTheme.typography.labelSmall, color = SkyCyan)
-                                            TextButton(onClick = { editorViewModel.cancelReverseProcessing() }) { Text("Cancel", color = ErrorRose) }
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { (state.reverseProgressPercent / 100f).coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = ElectricViolet,
-                                            trackColor = CharcoalOutline
-                                        )
-                                    }
-                                }
-                            }
-                            item {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item { FilterChip(false, { editorViewModel.splitSelectedClipAtPlayheadOrMidpoint() }, { Text("Split") }, leadingIcon = { Icon(Icons.Default.ContentCut, null, Modifier.size(14.dp)) }) }
-                                    item { FilterChip(false, { editorViewModel.duplicateSelectedClip() }, { Text("Copy") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(14.dp)) }) }
-                                    item { FilterChip(false, { editorViewModel.rotateSelectedClip() }, { Text("Rotate") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.RotateRight, null, Modifier.size(14.dp)) }) }
-                                    item { FilterChip(false, { editorViewModel.insertFreezeFrameOnSelectedClip() }, { Text("Freeze") }, leadingIcon = { Icon(Icons.Default.AcUnit, null, Modifier.size(14.dp)) }) }
-                                    item {
-                                        FilterChip(
-                                            selected = selectedClip?.reversed == true,
-                                            enabled = !state.isReversingClip,
-                                            onClick = { editorViewModel.reverseSelectedClip(context) },
-                                            label = { Text(if (selectedClip?.reversed == true) "Unreverse" else "Reverse MP4") }
-                                        )
-                                    }
-                                    item { FilterChip(false, { editorViewModel.moveSelectedClipOrder(false) }, { Text("Left") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(14.dp)) }) }
-                                    item { FilterChip(false, { editorViewModel.moveSelectedClipOrder(true) }, { Text("Right") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(14.dp)) }) }
-                                    item {
-                                        FilterChip(
-                                            selected = selectedClip?.muted == true,
-                                            onClick = { editorViewModel.toggleSelectedClipMute() },
-                                            label = { Text(if (selectedClip?.muted == true) "Muted" else "Mute") },
-                                            leadingIcon = { Icon(if (selectedClip?.muted == true) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(14.dp)) }
-                                        )
-                                    }
-                                    item { FilterChip(false, { editorViewModel.deleteSelectedClip() }, { Text("Delete", color = ErrorRose) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = ErrorRose, modifier = Modifier.size(14.dp)) }) }
-                                }
-                            }
-                            item {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.Speed, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                                    listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { spd ->
-                                        FilterChip(selected = selectedClip?.speed == spd, onClick = { editorViewModel.setSelectedClipSpeed(spd) }, label = { Text("${spd}x") })
-                                    }
-                                }
-                            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(state.reverseStage.ifBlank { "Reversing frames..." }, style = MaterialTheme.typography.labelSmall, color = StudioCoralPink)
+                    TextButton(onClick = { editorViewModel.cancelReverseProcessing() }) { Text("Cancel", color = ErrorRose) }
+                }
+                LinearProgressIndicator(
+                    progress = { (state.reverseProgressPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = StudioCoralPink,
+                    trackColor = CharcoalOutline
+                )
+            }
+        }
+
+        // 6. Expandable Rounded-Top Inline Tool Sheet (collapsed by default for InShot-style spacious canvas)
+        AnimatedVisibility(visible = activeTool != null && !fullscreenPreview) {
+            val currentTool = activeTool
+            StudioToolSheetContainer(
+                title = sheetTitle,
+                onClose = { activeTool = null }
+            ) {
+                val sheetHeight = when (currentTool) {
+                    "CLIP_TRIM", "CLIP_SPEED", "CLIP_VOLUME" -> 124.dp
+                    "RATIO" -> 196.dp
+                    else -> 212.dp
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(sheetHeight)) {
+                    when (currentTool) {
+                        "CLIP_TRIM" -> if (selectedClip != null) {
+                            ClipTrimSheetContent(
+                                clip = selectedClip,
+                                onTrimChange = { s, e -> editorViewModel.updateSelectedClipTrim(s, e) }
+                            )
+                        }
+                        "CLIP_SPEED" -> if (selectedClip != null) {
+                            ClipSpeedSheetContent(
+                                clip = selectedClip,
+                                onSetSpeed = { spd -> editorViewModel.setSelectedClipSpeed(spd) },
+                                onOpenSpeedRamp = { activeTool = "SPEED" }
+                            )
+                        }
+                        "CLIP_VOLUME" -> if (selectedClip != null) {
+                            ClipVolumeSheetContent(
+                                clip = selectedClip,
+                                onVolumeChange = { vol -> editorViewModel.setSelectedClipVolume(vol) },
+                                onToggleMute = { editorViewModel.toggleSelectedClipMute() }
+                            )
+                        }
+                        "CLIP_TRANSFORM" -> {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (selectedClip != null) {
                                 item {
                                     Row(
@@ -939,51 +886,40 @@ fun VideoEditorScreen(
                     "LAYERS" -> LayerManagerPanel(
                         state = state,
                         editorViewModel = editorViewModel,
-                        onAddTextClick = { showAddTextDialog = true },
+                        onAddTextClick = {
+                            editingTextLayer = null
+                            showAddTextDialog = true
+                        },
                         onAddImageClick = { imageOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        onAddShapeClick = { activeTool = "STICKERS" }
+                        onAddShapeClick = { activeTool = "STICKERS" },
+                        onEditTextLayer = { layer ->
+                            editingTextLayer = layer
+                            showAddTextDialog = true
+                        }
                     )
                     "KF" -> KeyframeToolPanel(state, editorViewModel)
                     "MASKS" -> MaskToolPanel(state, editorViewModel)
                     "SPEED" -> SpeedAndTrackingPanel(state, editorViewModel)
                     "FX_STACK" -> EffectsStackPanel(state, editorViewModel)
                     "PRESETS" -> PresetsManagerPanel(state, editorViewModel, presetStore)
-                    "GRADE" -> {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            item {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(BuiltInStudioCatalog.filters) { filter ->
-                                        FilterChip(selected = state.grade.presetName == filter.name, onClick = { editorViewModel.applyFilter(filter) }, label = { Text(filter.name) })
-                                    }
-                                    item {
-                                        FilterChip(false, { showSavePresetDialog = true }, { Text("Save LUT") }, leadingIcon = { Icon(Icons.Default.BookmarkAdd, null, Modifier.size(14.dp)) })
-                                    }
-                                }
-                            }
-                            item { EditorSliderRow("Brightness", state.grade.brightness, -0.6f..0.6f, "%.2f".format(state.grade.brightness), { editorViewModel.setGrade(state.grade.copy(brightness = it)) }) }
-                            item { EditorSliderRow("Contrast", state.grade.contrast, 0.4f..2.0f, "%.2f".format(state.grade.contrast), { editorViewModel.setGrade(state.grade.copy(contrast = it)) }) }
-                            item { EditorSliderRow("Saturation", state.grade.saturation, 0f..2f, "%.2f".format(state.grade.saturation), { editorViewModel.setGrade(state.grade.copy(saturation = it)) }) }
-                            item { EditorSliderRow("Vibrance", state.grade.vibrance, -1f..1f, "%.2f".format(state.grade.vibrance), { editorViewModel.setGrade(state.grade.copy(vibrance = it)) }, accent = ElectricViolet) }
-                            item { EditorSliderRow("Exposure", state.grade.exposure, -1f..1f, "%.2f".format(state.grade.exposure), { editorViewModel.setGrade(state.grade.copy(exposure = it)) }) }
-                            item { EditorSliderRow("Gamma", state.grade.gamma, 0.4f..2.2f, "%.2f".format(state.grade.gamma), { editorViewModel.setGrade(state.grade.copy(gamma = it)) }, accent = SkyCyan) }
-                            item { EditorSliderRow("Highlights", state.grade.highlights, -1f..1f, "%.2f".format(state.grade.highlights), { editorViewModel.setGrade(state.grade.copy(highlights = it)) }, accent = SkyCyan) }
-                            item { EditorSliderRow("Shadows", state.grade.shadows, -1f..1f, "%.2f".format(state.grade.shadows), { editorViewModel.setGrade(state.grade.copy(shadows = it)) }, accent = ElectricViolet) }
-                            item { EditorSliderRow("Temp", state.grade.temperature, -1f..1f, "%.2f".format(state.grade.temperature), { editorViewModel.setGrade(state.grade.copy(temperature = it)) }, accent = SkyCyan) }
-                            item { EditorSliderRow("Tint", state.grade.tint, -1f..1f, "%.2f".format(state.grade.tint), { editorViewModel.setGrade(state.grade.copy(tint = it)) }) }
-                            item { EditorSliderRow("Red Gain", state.grade.redGain, 0.5f..1.5f, "%.2f".format(state.grade.redGain), { editorViewModel.setGrade(state.grade.copy(redGain = it)) }, accent = ErrorRose) }
-                            item { EditorSliderRow("Green Gain", state.grade.greenGain, 0.5f..1.5f, "%.2f".format(state.grade.greenGain), { editorViewModel.setGrade(state.grade.copy(greenGain = it)) }, accent = SuccessEmerald) }
-                            item { EditorSliderRow("Blue Gain", state.grade.blueGain, 0.5f..1.5f, "%.2f".format(state.grade.blueGain), { editorViewModel.setGrade(state.grade.copy(blueGain = it)) }, accent = SkyCyan) }
-                            item { EditorSliderRow("Vignette", state.grade.vignette, 0f..1f, "%.2f".format(state.grade.vignette), { editorViewModel.setGrade(state.grade.copy(vignette = it)) }) }
-                            item { EditorSliderRow("Fade", state.grade.fade, 0f..1f, "%.2f".format(state.grade.fade), { editorViewModel.setGrade(state.grade.copy(fade = it)) }) }
-                            item { EditorSliderRow("Sharpness", state.grade.sharpen, 0f..1f, "%.2f".format(state.grade.sharpen), { editorViewModel.setGrade(state.grade.copy(sharpen = it)) }) }
-                            item { EditorSliderRow("Blur (GPU)", state.grade.blurRadius, 0f..25f, "${state.grade.blurRadius.toInt()}px", { editorViewModel.setGrade(state.grade.copy(blurRadius = it)) }, accent = SkyCyan) }
-                        }
-                    }
+                    "GRADE" -> FilterStudioPanel(
+                        currentGrade = state.grade,
+                        onGradeChange = { editorViewModel.setGrade(it) },
+                        onSaveLutClick = { showSavePresetDialog = true }
+                    )
                     "TEXT" -> TypographyToolPanel(
                         state = state,
                         editorViewModel = editorViewModel,
-                        onAddTextDialog = { showAddTextDialog = true },
-                        onImportCustomFont = { fontPicker.launch("*/*") }
+                        onAddTextDialog = {
+                            editingTextLayer = null
+                            showAddTextDialog = true
+                        },
+                        onImportCustomFont = { fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-opentype", "*/*")) },
+                        importedFonts = importedFonts,
+                        onEditTextLayer = { layer ->
+                            editingTextLayer = layer
+                            showAddTextDialog = true
+                        }
                     )
                     "AUDIO" -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1089,7 +1025,9 @@ fun VideoEditorScreen(
                     "STICKERS" -> StickerAndShapeToolPanel(
                         state = state,
                         editorViewModel = editorViewModel,
-                        onImportImageOverlay = { imageOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        onImportImageOverlay = { imageOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        emojiStore = emojiStore,
+                        onOpenEmojiStudio = onOpenEmojiStudio
                     )
                     "FX" -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1184,26 +1122,90 @@ fun VideoEditorScreen(
                 }
             }
         }
+        }
+
+        // 7. Bottom Editing Toolbar: Contextual Video Clip Toolbar OR Primary Mobile Toolbar
+        if (showContextualClipBar && selectedClip != null) {
+            ContextualClipEditingToolbar(
+                selectedClip = selectedClip,
+                activeSubPanel = activeTool,
+                isReversing = state.isReversingClip,
+                onDismissContext = {
+                    if (activeTool?.startsWith("CLIP_") == true) activeTool = null
+                    clipContextDismissed = true
+                },
+                onSplit = { editorViewModel.splitSelectedClipAtPlayheadOrMidpoint() },
+                onToggleTrim = { activeTool = if (activeTool == "CLIP_TRIM") null else "CLIP_TRIM" },
+                onCopy = { editorViewModel.duplicateSelectedClip() },
+                onDelete = {
+                    editorViewModel.deleteSelectedClip()
+                    if (activeTool?.startsWith("CLIP_") == true) activeTool = null
+                },
+                onRotate = { editorViewModel.rotateSelectedClip() },
+                onFreeze = { editorViewModel.insertFreezeFrameOnSelectedClip() },
+                onToggleSpeed = { activeTool = if (activeTool == "CLIP_SPEED") null else "CLIP_SPEED" },
+                onToggleVolume = { activeTool = if (activeTool == "CLIP_VOLUME") null else "CLIP_VOLUME" },
+                onReverse = { editorViewModel.reverseSelectedClip(context) },
+                onToggleTransform = { activeTool = if (activeTool == "CLIP_TRANSFORM") null else "CLIP_TRANSFORM" },
+                onOpenMasks = { activeTool = if (activeTool == "MASKS") null else "MASKS" },
+                onMoveLeft = { editorViewModel.moveSelectedClipOrder(false) },
+                onMoveRight = { editorViewModel.moveSelectedClipOrder(true) }
+            )
+        } else {
+            PrimaryBottomEditingToolbar(
+                activeTool = activeTool,
+                onSelectTool = { key -> activeTool = if (activeTool == key) null else key },
+                onOpenSelectedClipTools = if (selectedClip != null) {
+                    {
+                        clipContextDismissed = false
+                        if (activeTool != null && !activeTool!!.startsWith("CLIP_")) {
+                            activeTool = null
+                        }
+                    }
+                } else null,
+                onAddMedia = {
+                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                },
+                onOpenTemplates = onOpenTemplates,
+                onOpenAiLab = onOpenAiLab,
+                onOpenXml = { onOpenXmlImportScreen?.invoke() ?: run { showXmlDialog = true } },
+                onOpenTimeMachine = onOpenTimeMachine,
+                onOpenMultiVersion = onOpenMultiVersion
+            )
+        }
     }
 
     if (showAddTextDialog) {
-        AddStyledTextDialog(
-            onDismiss = { showAddTextDialog = false },
-            onConfirm = { txt, font, anim, colorHex, gradEnd, outline, shadow, pill ->
-                editorViewModel.addTextLayer(
-                    text = txt,
-                    font = font,
-                    animation = anim,
-                    colorHex = colorHex,
-                    gradientEndHex = gradEnd,
-                    outline = outline,
-                    shadow = shadow,
-                    pill = pill,
-                    context = context,
-                    customFontPath = if (font == TextScriptFont.CUSTOM) customImportedFontPath else null
-                )
+        TextEditorWorkspace(
+            initialLayer = editingTextLayer,
+            playheadMs = state.playheadMs,
+            totalDurationMs = state.totalDurationMs.coerceAtLeast(5_000L),
+            importedFonts = importedFonts,
+            favoriteFontIds = favoriteFontIds,
+            onToggleFavoriteFont = onToggleFavoriteFont,
+            onImportCustomFont = {
+                fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-opentype", "*/*"))
+            },
+            onDismiss = {
                 showAddTextDialog = false
-            }
+                editingTextLayer = null
+            },
+            onApply = { finalLayer, isEditing ->
+                if (isEditing && editingTextLayer != null) {
+                    val targetId = editingTextLayer!!.id
+                    editorViewModel.updateLayer(targetId, recordUndo = true, context = context) {
+                        finalLayer.copy(id = targetId)
+                    }
+                } else {
+                    editorViewModel.addStudioLayer(finalLayer, context = context)
+                }
+                showAddTextDialog = false
+                editingTextLayer = null
+            },
+            emojiStore = emojiStore,
+            onOpenEmojiStudio = onOpenEmojiStudio,
+            defaultEmojiStyle = defaultEmojiStyle,
+            onChangeEmojiStyle = onChangeEmojiStyle
         )
     }
 
@@ -1280,12 +1282,24 @@ fun VideoEditorScreen(
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { xmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*")) },
+                            onClick = {
+                                if (onOpenXmlImportScreen != null) {
+                                    showXmlDialog = false
+                                    onOpenXmlImportScreen()
+                                } else {
+                                    xmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+                                }
+                            },
                             leadingIcon = { Icon(Icons.Default.FileUpload, null, Modifier.size(16.dp)) },
                             label = { Text("Import XML") },
                             modifier = Modifier.testTag("xml_import_button")
                         )
                     }
+                    Text(
+                        "Supports <proEditorProject> XML (schema v1). Third-party proprietary formats (Alight Motion, Premiere, Final Cut) are detected with a compatibility report.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary.copy(alpha = 0.8f)
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { showXmlDialog = false }) { Text("Close", color = SkyCyan) } }
@@ -1307,7 +1321,7 @@ fun AddStyledTextDialog(
     var shadow by remember { mutableStateOf(true) }
     var pill by remember { mutableStateOf(false) }
 
-    val colorChoices = listOf(0xFFFFFFFF to "White", 0xFF8B6BFF to "Violet", 0xFF38BDF8 to "Cyan", 0xFFF59E0B to "Gold", 0xFFF43F5E to "Rose")
+    val colorChoices = listOf(0xFFF2EEE7 to "Ivory", 0xFFD58B72 to "Terracotta", 0xFFA9A39A to "Grey", 0xFFD4B483 to "Sand", 0xFFC96860 to "Clay")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1341,7 +1355,7 @@ fun AddStyledTextDialog(
         confirmButton = {
             TextButton(onClick = {
                 if (text.isNotBlank()) {
-                    onConfirm(text, font, anim, colorHex, if (gradientOn) 0xFF38BDF8 else null, outline, shadow, pill)
+                    onConfirm(text, font, anim, colorHex, if (gradientOn) 0xFFD58B72 else null, outline, shadow, pill)
                 }
             }) { Text("Add Layer", color = SkyCyan) }
         },

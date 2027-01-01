@@ -55,14 +55,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ImportedFontRecord
 import com.example.engine.KeyframeEngine
 import com.example.model.AspectRatioOption
 import com.example.model.BuiltInStudioCatalog
 import com.example.model.EasingType
 import com.example.model.LayerType
 import com.example.model.ShapeKind
+import com.example.model.StudioLayer
 import com.example.model.StudioTextAlign
 import com.example.model.TextAnimationStyle
 import com.example.model.TextScriptFont
@@ -273,21 +276,62 @@ fun KeyframeToolPanel(
 fun StickerAndShapeToolPanel(
     state: EditorStudioUiState,
     editorViewModel: EditorViewModel,
-    onImportImageOverlay: () -> Unit
+    onImportImageOverlay: () -> Unit,
+    emojiStore: com.example.data.CustomEmojiStore? = com.example.data.CustomEmojiStore.getActiveOrNull(),
+    onOpenEmojiStudio: (() -> Unit)? = null
 ) {
     val selected = state.selectedLayer
-    val palette = listOf(0xFFFFFFFF, 0xFF8B6BFF, 0xFF38BDF8, 0xFFF43F5E, 0xFFF59E0B, 0xFF22C55E, 0xFF07080D)
+    val palette = listOf(0xFFF5F3FF, 0xFFA78BFA, 0xFF67DCEB, 0xFFE7D4A5, 0xFFAAA9BE, 0xFFFB7185, 0xFF101426)
+    val quickCustomEmojis = remember(emojiStore) {
+        if (emojiStore == null) emptyList()
+        else (emojiStore.favoriteEmojis() + emojiStore.recentEmojis() + emojiStore.allEmojis())
+            .distinctBy { it.id }
+            .take(18)
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = false,
-                    onClick = onImportImageOverlay,
-                    leadingIcon = { Icon(Icons.Default.Image, null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Import PNG / Image") },
-                    modifier = Modifier.testTag("overlay_import_png_button")
-                )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = false,
+                        onClick = onImportImageOverlay,
+                        leadingIcon = { Icon(Icons.Default.Image, null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Import PNG / Image") },
+                        modifier = Modifier.testTag("overlay_import_png_button")
+                    )
+                }
+                if (onOpenEmojiStudio != null) {
+                    item {
+                        FilterChip(
+                            selected = true,
+                            onClick = onOpenEmojiStudio,
+                            label = { Text("Custom Emoji Studio") },
+                            modifier = Modifier.testTag("sticker_open_emoji_studio_button")
+                        )
+                    }
+                }
+            }
+        }
+        if (quickCustomEmojis.isNotEmpty()) {
+            item {
+                Text("Custom Emoji Library", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(quickCustomEmojis, key = { it.id }) { asset ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CharcoalElevated,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { editorViewModel.addCustomEmojiStickerLayer(asset) }
+                                .testTag("sticker_custom_emoji_${asset.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                com.example.ui.screens.EmojiAssetVisual(asset = asset, animTimeMs = 0L, sizeDp = 28)
+                            }
+                        }
+                    }
+                }
             }
         }
         item {
@@ -299,7 +343,7 @@ fun StickerAndShapeToolPanel(
             }
         }
         item {
-            Text("Emoji Stickers", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text("Quick Emojis", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(BuiltInStudioCatalog.emojiStickers) { emoji ->
                     Surface(
@@ -351,11 +395,13 @@ fun TypographyToolPanel(
     state: EditorStudioUiState,
     editorViewModel: EditorViewModel,
     onAddTextDialog: () -> Unit,
-    onImportCustomFont: () -> Unit
+    onImportCustomFont: () -> Unit,
+    importedFonts: List<ImportedFontRecord> = emptyList(),
+    onEditTextLayer: ((StudioLayer) -> Unit)? = null
 ) {
     val activeText = state.selectedLayer?.takeIf { it.type == LayerType.TEXT }
         ?: state.layers.lastOrNull { it.type == LayerType.TEXT }
-    val palette = listOf(0xFFFFFFFF, 0xFF8B6BFF, 0xFF38BDF8, 0xFFF43F5E, 0xFFF59E0B, 0xFF22C55E, 0xFF07080D)
+    val palette = listOf(0xFFF2EEE7, 0xFFD58B72, 0xFFA9A39A, 0xFFD4B483, 0xFF6B655D, 0xFFC96860, 0xFF171717)
     var showEditTextDialog by remember { mutableStateOf(false) }
     var textDraft by remember(activeText?.id, activeText?.text) { mutableStateOf(activeText?.text.orEmpty()) }
 
@@ -374,8 +420,12 @@ fun TypographyToolPanel(
                         color = CharcoalElevated,
                         border = BorderStroke(1.dp, ElectricViolet.copy(0.55f)),
                         modifier = Modifier.height(46.dp).clickable {
-                            textDraft = activeText.text.ifBlank { activeText.name }
-                            showEditTextDialog = true
+                            if (onEditTextLayer != null) {
+                                onEditTextLayer(activeText)
+                            } else {
+                                textDraft = activeText.text.ifBlank { activeText.name }
+                                showEditTextDialog = true
+                            }
                         }.testTag("edit_text_content_button")
                     ) {
                         Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -405,10 +455,30 @@ fun TypographyToolPanel(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(TextScriptFont.entries) { font ->
                         FilterChip(
-                            selected = activeText.font == font,
+                            selected = activeText.font == font && (font != TextScriptFont.CUSTOM || activeText.customFontPath == null),
                             onClick = { editorViewModel.updateLayer(activeText.id, recordUndo = true) { it.copy(font = font) } },
                             label = { Text(font.label) }
                         )
+                    }
+                }
+                if (importedFonts.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("My Fonts", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(importedFonts, key = { it.id }) { fontRec ->
+                            val previewFamily = remember(fontRec.filePath) {
+                                fontRec.loadTypeface()?.let { FontFamily(it) } ?: FontFamily.Default
+                            }
+                            FilterChip(
+                                selected = activeText.font == TextScriptFont.CUSTOM && activeText.customFontPath == fontRec.filePath,
+                                onClick = {
+                                    editorViewModel.updateLayer(activeText.id, recordUndo = true) {
+                                        it.copy(font = TextScriptFont.CUSTOM, customFontPath = fontRec.filePath)
+                                    }
+                                },
+                                label = { Text(fontRec.displayName, fontFamily = previewFamily, maxLines = 1) }
+                            )
+                        }
                     }
                 }
             }

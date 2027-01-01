@@ -46,7 +46,7 @@ data class LocalProjectRecord(
     val durationMs: Long = 0L,
     val clipCount: Long = 0L,
     val mediaUri: String = "",
-    val accentHex: String = "#8B6BFF",
+    val accentHex: String = "#A78BFA",
     val adjustmentsSummary: String = "Default Grade",
     val watermarkEnabled: Boolean = true,
     val createdAtMs: Long = System.currentTimeMillis(),
@@ -324,7 +324,7 @@ class LocalProjectStore(private val storageDir: File) {
         atomicWrite(presetsFile, arr.toString())
     }
 
-    private fun atomicWrite(target: File, content: String) {
+    internal fun atomicWrite(target: File, content: String) {
         val tmp = File(target.parentFile, "${target.name}.tmp")
         tmp.writeText(content, Charsets.UTF_8)
         if (!tmp.renameTo(target)) {
@@ -333,7 +333,7 @@ class LocalProjectStore(private val storageDir: File) {
         }
     }
 
-    private fun encodeProject(p: LocalProjectRecord): JSONObject = JSONObject().apply {
+    internal fun encodeProject(p: LocalProjectRecord): JSONObject = JSONObject().apply {
         put("id", p.id)
         put("title", p.title)
         put("projectType", p.projectType)
@@ -521,7 +521,7 @@ class LocalProjectStore(private val storageDir: File) {
         put("customCanvas", LocalLayerJsonCodec.encodeCustomCanvas(p.customCanvas))
     }
 
-    private fun decodeProject(o: JSONObject): LocalProjectRecord {
+    internal fun decodeProject(o: JSONObject): LocalProjectRecord {
         val g = o.optJSONObject("grade")
         val grade = if (g != null) {
             ColorGradeState(
@@ -700,7 +700,7 @@ class LocalProjectStore(private val storageDir: File) {
             durationMs = o.optLong("durationMs", 0L),
             clipCount = o.optLong("clipCount", clips.size.toLong()),
             mediaUri = o.optString("mediaUri", ""),
-            accentHex = o.optString("accentHex", "#8B6BFF"),
+            accentHex = o.optString("accentHex", "#A78BFA"),
             adjustmentsSummary = o.optString("adjustmentsSummary", "Default Grade"),
             watermarkEnabled = o.optBoolean("watermarkEnabled", true),
             createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
